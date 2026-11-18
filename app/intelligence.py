@@ -131,6 +131,9 @@ def ai_classify(tenant, items, progress=None):
     return out
 
 
+LAST_AI_ERROR = {}  # tenant_id -> why the last AI call fell back to rules (reported in the scan result)
+
+
 def signal_dedup_key(item):
     return re.sub(r"\W+", "", item["title"].lower())[:120]
 
@@ -147,6 +150,7 @@ def ingest_items(tenant, items, user=None, progress=None):
             classified = ai_classify(tenant, fresh, progress)
             mode = "ai"
         except (ai.AIUnavailable, ai.AILimitReached) as e:
+            LAST_AI_ERROR[tid] = str(e)[:300]
             if progress:
                 progress("AI unavailable (%s); using rule-based classification" % str(e)[:120])
     stored = []
@@ -223,8 +227,10 @@ def run_scan(tenant_id, user=None, progress=None, query_override=None):
     cfg_now = db.get_tenant(tenant_id)["config"]
     cfg_now["signals"]["last_scan_at"] = time.time()
     db.save_tenant_config(tenant_id, cfg_now)
+    ai_error = LAST_AI_ERROR.pop(tenant_id, None)
     return {"fetched": len(items), "considered": considered, "new_signals": len(stored), "accounts": len(accounts_touched),
-            "opportunities": opps, "errors": errors[:10]}
+            "opportunities": opps, "errors": errors[:10], "ai_fallback": ai_error,
+            "mode": "rules" if (ai_error or not ai.has_ai()) else "ai"}
 
 
 # ---------------------------------------------------------------- Module 4: search confidence

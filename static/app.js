@@ -75,7 +75,11 @@ function startJob(promise, label, after) {
       if (j.status === "running") return setTimeout(tick, 1500);
       delete S.jobs[r.job_id];
       renderTop();
-      if (j.status === "done") { toast(label + " finished" + summarize(j.result)); if (after) after(j.result); else route(); }
+      if (j.status === "done") {
+        if (j.result && j.result.ai_fallback) toast(label + " used rule-based mode because the AI call failed: " + j.result.ai_fallback, true);
+        else toast(label + " finished" + summarize(j.result));
+        if (after) after(j.result); else route();
+      }
       else toast(label + " failed: " + (j.error || "unknown error"), true);
     };
     setTimeout(tick, 1000);
