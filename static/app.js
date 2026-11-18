@@ -4,6 +4,22 @@
 const S = { me: null, page: "dashboard", arg: null, draft: null, meta: null, jobs: {}, demoOnly: false, filters: {}, cache: {} };
 const root = document.getElementById("root");
 
+// Theme: "system" follows the OS; "light" / "dark" are remembered per browser.
+function getTheme() { try { return localStorage.getItem("aigtm_theme") || "system"; } catch (e) { return "system"; } }
+function isDark() { const t = getTheme(); return t === "dark" || (t === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches); }
+function applyTheme(t) {
+  if (t === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
+}
+function toggleTheme() {
+  const next = isDark() ? "light" : "dark";
+  try { localStorage.setItem("aigtm_theme", next); } catch (e) { /* storage blocked: still switch for this visit */ }
+  applyTheme(next);
+  document.querySelectorAll("[data-act='theme']").forEach((b) => { b.textContent = themeIcon(); b.title = themeTitle(); });
+}
+const themeIcon = () => (isDark() ? "☀️" : "🌙");
+const themeTitle = () => (isDark() ? "Switch to light mode" : "Switch to dark mode");
+applyTheme(getTheme());
+
 // ------------------------------------------------------------ utilities
 const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtDate = (ts) => (ts ? new Date(ts * 1000).toISOString().slice(0, 10) : "date unknown");
@@ -122,16 +138,20 @@ async function render() {
   }
   renderSide(); renderTop();
   const page = document.getElementById("page");
-  const fn = PAGES[S.page] || PAGES.dashboard;
+  const name = S.page, fn = PAGES[name] || PAGES.dashboard;
+  const token = (S.renderToken = (S.renderToken || 0) + 1);  // only the latest render may write the page
   page.innerHTML = `<div class="muted row"><span class="spin"></span> Loading…</div>`;
-  try { page.innerHTML = await fn(); if (AFTER[S.page]) AFTER[S.page](); }
-  catch (e) { page.innerHTML = `<div class="card empty"><b>Could not load this page</b>${esc(e.message)}</div>`; }
+  let html;
+  try { html = await fn(); } catch (e) { html = `<div class="card empty"><b>Could not load this page</b>${esc(e.message)}</div>`; }
+  if (token !== S.renderToken) return;
+  page.innerHTML = html;
+  if (AFTER[name] && !html.startsWith('<div class="card empty"><b>Could not load')) AFTER[name]();
   window.scrollTo(0, 0);
 }
 
 function renderSide() {
   const side = document.getElementById("side");
-  side.innerHTML = `<div class="brand"><span class="logo">AI</span> AIGTM <span class="pill line small">GTM OS</span></div>` +
+  side.innerHTML = `<a class="brand" href="#/dashboard" style="text-decoration:none"><img class="wordmark" src="/static/evolvworks-logo.png" alt="EvolvWorks"><span class="product">AI GTM Platform</span></a>` +
     NAV.map(([g, items]) => `<div class="nav-group">${g}</div><nav class="nav">` + items.map(([k, label, n]) =>
       `<a href="#/${k}" class="${S.page === k || (k === "accounts" && S.page === "account") ? "on" : ""}"><span class="num">${n}</span>${label}</a>`).join("") + "</nav>").join("") +
     `<div class="nav-group">Account</div><div class="small muted" style="padding:0 8px">${esc(S.me.user.email)}<br>Role: <b>${esc(S.me.tenant.role)}</b></div>
@@ -153,6 +173,7 @@ function renderTop() {
     <span class="grow"></span>
     ${jobs.map((j) => `<span class="job"><span class="spin"></span>${esc(j.label)}: ${esc(j.progress || "")}</span>`).join("")}
     ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill warn" title="Add ANTHROPIC_API_KEY or OPENAI_API_KEY">Rule-based mode (no AI key)</span>` : `<span class="pill ok"><span class="live-dot"></span>&nbsp;AI on: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}</span>`}
+    <button class="btn sm" data-act="theme" title="${themeTitle()}" aria-label="Toggle dark mode">${themeIcon()}</button>
     ${can("write") ? `<button class="btn primary" data-act="scan" ${jobs.some((j) => j.label === "Live scan") ? "disabled" : ""}>Scan now</button>` : ""}`;
   top.querySelector("#ws").onchange = (e) => switchWs(e.target.value);
   top.querySelector("#demoToggle").onchange = (e) => {
@@ -179,7 +200,7 @@ async function switchWs(id) {
 function renderAuth(mode) {
   mode = mode || "login";
   root.innerHTML = `<div class="auth"><div class="card">
-    <div class="brand" style="padding:0 0 12px"><span class="logo">AI</span> AIGTM Platform</div>
+    <div class="row between"><img class="wordmark" src="/static/evolvworks-logo.png" alt="EvolvWorks"><button class="btn sm" data-act="theme" title="${themeTitle()}" aria-label="Toggle dark mode" style="margin-bottom:14px">${themeIcon()}</button></div>
     <h1>${mode === "login" ? "Sign in" : "Create your account"}</h1>
     <p class="muted">Signals → opportunities → accounts → decision makers → outreach → handover, with live evidence.</p>
     <form id="authf" class="stack" style="margin-top:14px">
@@ -194,12 +215,16 @@ function renderAuth(mode) {
   document.getElementById("authf").onsubmit = (e) => {
     e.preventDefault();
     const b = Object.fromEntries(new FormData(e.target));
-    guard(async () => { await post("/api/auth/" + (mode === "login" ? "login" : "register"), b); S.me = await api("/api/me"); location.hash = mode === "login" ? "#/dashboard" : "#/setup"; render(); });
+    guard(async () => {
+      await post("/api/auth/" + (mode === "login" ? "login" : "register"), b); S.me = await api("/api/me");
+      const target = mode === "login" ? "#/dashboard" : "#/setup";
+      if (location.hash === target) route(); else location.hash = target;  // hashchange calls route()
+    });
   };
 }
 
 function renderNoWorkspace() {
-  root.innerHTML = `<div class="auth"><div class="card"><h1>Create a client workspace</h1><p class="muted">Each client gets its own configuration, data and users.</p>
+  root.innerHTML = `<div class="auth"><div class="card"><img class="wordmark" src="/static/evolvworks-logo.png" alt="EvolvWorks"><h1>Create a client workspace</h1><p class="muted">Each client gets its own configuration, data and users.</p>
     <form id="wsf" class="stack"><div><label>Workspace name</label><input name="name" required></div><button class="btn primary">Create</button></form></div></div>`;
   document.getElementById("wsf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/workspaces", Object.fromEntries(new FormData(e.target))); S.me = await api("/api/me"); location.hash = "#/setup"; render(); }); };
 }
@@ -712,6 +737,7 @@ PAGES.planner = async () => {
 const ACT = {
   logout: () => guard(async () => { await post("/api/auth/logout"); S.me = null; root.innerHTML = ""; renderAuth(); }),
   menu: () => document.getElementById("side").classList.toggle("open"),
+  theme: () => toggleTheme(),
   scan: () => startJob(post("/api/scan"), "Live scan"),
   customscan: () => { const q = prompt("Search query to scan now (for example: \"company name\" expansion):"); if (q) startJob(post("/api/scan", { query: q }), "Live scan"); },
   assist: (el) => guard(async () => {
