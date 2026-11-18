@@ -1,0 +1,861 @@
+/* AIGTM: one connected GTM workflow UI. Plain JS, no build step. */
+"use strict";
+
+const S = { me: null, page: "dashboard", arg: null, draft: null, meta: null, jobs: {}, demoOnly: false, filters: {}, cache: {} };
+const root = document.getElementById("root");
+
+// ------------------------------------------------------------ utilities
+const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtDate = (ts) => (ts ? new Date(ts * 1000).toISOString().slice(0, 10) : "date unknown");
+const ago = (ts) => {
+  if (!ts) return "never";
+  const d = (Date.now() / 1000 - ts) / 86400;
+  if (d < 1 / 24) return Math.max(1, Math.round(d * 1440)) + " min ago";
+  if (d < 1) return Math.round(d * 24) + " h ago";
+  return Math.round(d) + " d ago";
+};
+const ext = (url, label) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label || url)} ↗</a>` : '<span class="faint">no link</span>';
+const lines = (a) => (a || []).join("\n");
+const can = (p) => !!(S.me && S.me.tenant && S.me.tenant.perms.includes(p));
+const roleLabel = (r) => ({ economic_buyer: "Economic buyer", decision_owner: "Decision owner", influencer: "Influencer", approver: "Approver", gatekeeper: "Gatekeeper" }[r] || r || "—");
+
+async function api(path, opts = {}) {
+  const o = { method: opts.method || "GET", credentials: "same-origin", headers: { "x-aigtm": "1" } };
+  if (opts.body !== undefined) { o.headers["content-type"] = "application/json"; o.body = JSON.stringify(opts.body); }
+  const r = await fetch(path, o);
+  let data = null;
+  try { data = await r.json(); } catch (e) { data = null; }
+  if (r.status === 401) { S.me = null; render(); throw new Error("Please sign in"); }
+  if (!r.ok) throw new Error((data && data.detail) || ("Request failed (" + r.status + ")"));
+  return data;
+}
+const post = (p, b) => api(p, { method: "POST", body: b || {} });
+const patch = (p, b) => api(p, { method: "PATCH", body: b });
+
+let toastTimer;
+function toast(msg, err) {
+  let t = document.querySelector(".toast");
+  if (!t) { t = document.createElement("div"); document.body.appendChild(t); }
+  t.className = "toast" + (err ? " err" : ""); t.textContent = msg;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), err ? 6000 : 3000);
+}
+async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message, true); } }
+
+function modal(html, onMount) {
+  closeModal();
+  const bg = document.createElement("div");
+  bg.className = "modal-bg";
+  bg.innerHTML = `<div class="modal">${html}</div>`;
+  bg.addEventListener("click", (e) => { if (e.target === bg) closeModal(); });
+  document.body.appendChild(bg);
+  if (onMount) onMount(bg);
+}
+function closeModal() { const m = document.querySelector(".modal-bg"); if (m) m.remove(); }
+
+// pills
+const P = (cls, txt) => `<span class="pill ${cls}">${esc(txt)}</span>`;
+const confPill = (c) => P({ "Verified": "ok", "Strongly supported": "ok", "Partially verified": "warn", "Unverified": "bad", "Conflicting evidence": "bad" }[c] || "", c || "Not scored");
+const tierPill = (t) => P({ Hot: "hot", High: "acc", Medium: "warn", Nurture: "" }[t] || "line", t || "Unscored");
+const strengthPill = (s) => P({ Strong: "ok", Medium: "warn", Weak: "" }[s] || "", s || "");
+const oppPill = (s) => P({ "Strong opportunity": "ok", Possible: "warn", Watch: "info", "Not relevant": "" }[s] || "", s);
+const bandPill = (b) => P({ High: "ok", Medium: "warn", Low: "" }[b] || "line", (b || "—") + " confidence");
+const stagePill = (s) => P({ New: "line", Engaged: "info", Qualified: "acc", "Sales-ready": "ok", Nurture: "warn", Disqualified: "bad" }[s] || "", s);
+
+// ------------------------------------------------------------ jobs
+function startJob(promise, label, after) {
+  return guard(async () => {
+    const r = await promise;
+    S.jobs[r.job_id] = { label, status: "running", progress: "Starting" };
+    renderTop();
+    const tick = async () => {
+      let j;
+      try { j = await api("/api/jobs/" + r.job_id); } catch (e) { return; }
+      S.jobs[r.job_id] = { label, status: j.status, progress: j.progress };
+      renderTop();
+      if (j.status === "running") return setTimeout(tick, 1500);
+      delete S.jobs[r.job_id];
+      renderTop();
+      if (j.status === "done") { toast(label + " finished" + summarize(j.result)); if (after) after(j.result); else route(); }
+      else toast(label + " failed: " + (j.error || "unknown error"), true);
+    };
+    setTimeout(tick, 1000);
+  });
+}
+function summarize(r) {
+  if (!r) return "";
+  if (r.new_signals !== undefined) return `: ${r.new_signals} new signals from ${r.fetched} items, ${r.opportunities} opportunities` + (r.errors && r.errors.length ? ` (${r.errors.length} source errors)` : "");
+  if (r.contacts_found !== undefined) return `: ${r.fields} fields, ${r.contacts_found} people found on the site`;
+  return "";
+}
+
+// ------------------------------------------------------------ routing
+const NAV = [
+  ["Overview", [["dashboard", "Dashboard", "◎"]]],
+  ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3], ["confidence", "Search confidence", 4],
+    ["accounts", "Accounts", 5], ["people", "Decision makers", 6], ["scoring", "Scoring", 7], ["outreach", "Outreach", 8], ["content", "Content", 9],
+    ["leads", "Leads", 10], ["handover", "Sales handover", 11]]],
+  ["Operate", [["governance", "Governance & stack", 12], ["planner", "30-60-90 plan", 13]]],
+];
+
+window.addEventListener("hashchange", route);
+function route() {
+  const h = (location.hash || "#/dashboard").slice(2).split("/");
+  S.page = h[0] || "dashboard"; S.arg = h[1] || null;
+  render();
+}
+
+async function boot() {
+  try { S.me = await api("/api/me"); } catch (e) { S.me = null; }
+  try { S.demoOnly = localStorage.getItem("aigtm_demo") === "1"; } catch (e) { /* storage blocked */ }
+  route();
+}
+
+async function render() {
+  if (!S.me) return renderAuth();
+  if (!S.me.tenant) return renderNoWorkspace();
+  if (!root.querySelector(".app")) {
+    root.innerHTML = `<div class="app"><aside class="side" id="side"></aside><div class="main"><div class="top" id="top"></div><div class="content" id="page"></div></div></div>`;
+  }
+  renderSide(); renderTop();
+  const page = document.getElementById("page");
+  const fn = PAGES[S.page] || PAGES.dashboard;
+  page.innerHTML = `<div class="muted row"><span class="spin"></span> Loading…</div>`;
+  try { page.innerHTML = await fn(); if (AFTER[S.page]) AFTER[S.page](); }
+  catch (e) { page.innerHTML = `<div class="card empty"><b>Could not load this page</b>${esc(e.message)}</div>`; }
+  window.scrollTo(0, 0);
+}
+
+function renderSide() {
+  const side = document.getElementById("side");
+  side.innerHTML = `<div class="brand"><span class="logo">AI</span> AIGTM <span class="pill line small">GTM OS</span></div>` +
+    NAV.map(([g, items]) => `<div class="nav-group">${g}</div><nav class="nav">` + items.map(([k, label, n]) =>
+      `<a href="#/${k}" class="${S.page === k || (k === "accounts" && S.page === "account") ? "on" : ""}"><span class="num">${n}</span>${label}</a>`).join("") + "</nav>").join("") +
+    `<div class="nav-group">Account</div><div class="small muted" style="padding:0 8px">${esc(S.me.user.email)}<br>Role: <b>${esc(S.me.tenant.role)}</b></div>
+     <div style="padding:8px"><button class="btn sm" data-act="logout">Sign out</button></div>`;
+}
+
+function renderTop() {
+  const top = document.getElementById("top");
+  if (!top) return;
+  const jobs = Object.values(S.jobs);
+  top.innerHTML = `
+    <button class="btn sm menu-btn" data-act="menu">☰</button>
+    <select id="ws" style="width:auto;max-width:280px" title="Client workspace">
+      ${S.me.workspaces.map((w) => `<option value="${w.tenant_id}" ${w.tenant_id === S.me.tenant.id ? "selected" : ""}>${esc(w.name)}${w.is_sample ? " (sample)" : ""}</option>`).join("")}
+      <option value="__new">+ New client workspace…</option>
+    </select>
+    <label class="row small" style="margin:0;font-weight:500" title="Show only the signals you pinned for the guided demo">
+      <input type="checkbox" id="demoToggle" style="width:auto" ${S.demoOnly ? "checked" : ""}> Demo set only</label>
+    <span class="grow"></span>
+    ${jobs.map((j) => `<span class="job"><span class="spin"></span>${esc(j.label)}: ${esc(j.progress || "")}</span>`).join("")}
+    ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill warn" title="Add ANTHROPIC_API_KEY or OPENAI_API_KEY">Rule-based mode (no AI key)</span>` : `<span class="pill ok"><span class="live-dot"></span>&nbsp;AI on: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}</span>`}
+    ${can("write") ? `<button class="btn primary" data-act="scan" ${jobs.some((j) => j.label === "Live scan") ? "disabled" : ""}>Scan now</button>` : ""}`;
+  top.querySelector("#ws").onchange = (e) => switchWs(e.target.value);
+  top.querySelector("#demoToggle").onchange = (e) => {
+    S.demoOnly = e.target.checked;
+    try { localStorage.setItem("aigtm_demo", S.demoOnly ? "1" : "0"); } catch (err) { /* ignore */ }
+    render();
+  };
+}
+
+async function switchWs(id) {
+  if (id === "__new") {
+    const name = prompt("Client workspace name (for example, the client's company name):");
+    if (!name) return renderTop();
+    await guard(async () => { await post("/api/workspaces", { name }); });
+  } else {
+    await guard(() => post("/api/workspaces/switch", { tenant_id: id }));
+  }
+  S.me = await api("/api/me"); S.cache = {};
+  location.hash = id === "__new" ? "#/setup" : "#/dashboard";
+  render();
+}
+
+// ------------------------------------------------------------ auth
+function renderAuth(mode) {
+  mode = mode || "login";
+  root.innerHTML = `<div class="auth"><div class="card">
+    <div class="brand" style="padding:0 0 12px"><span class="logo">AI</span> AIGTM Platform</div>
+    <h1>${mode === "login" ? "Sign in" : "Create your account"}</h1>
+    <p class="muted">Signals → opportunities → accounts → decision makers → outreach → handover, with live evidence.</p>
+    <form id="authf" class="stack" style="margin-top:14px">
+      ${mode === "register" ? `<div><label>Your name</label><input name="name" required></div><div><label>Company / workspace name</label><input name="workspace_name" required></div>` : ""}
+      <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
+      <div><label>Password</label><input name="password" type="password" autocomplete="${mode === "login" ? "current-password" : "new-password"}" minlength="8" required></div>
+      <button class="btn primary" style="width:100%;justify-content:center">${mode === "login" ? "Sign in" : "Create account"}</button>
+    </form>
+    <p class="small muted" style="margin-top:12px">${mode === "login" ? `New here? <a href="#" id="sw">Create an account</a>` : `Have an account? <a href="#" id="sw">Sign in</a>`}</p>
+  </div></div>`;
+  document.getElementById("sw").onclick = (e) => { e.preventDefault(); renderAuth(mode === "login" ? "register" : "login"); };
+  document.getElementById("authf").onsubmit = (e) => {
+    e.preventDefault();
+    const b = Object.fromEntries(new FormData(e.target));
+    guard(async () => { await post("/api/auth/" + (mode === "login" ? "login" : "register"), b); S.me = await api("/api/me"); location.hash = mode === "login" ? "#/dashboard" : "#/setup"; render(); });
+  };
+}
+
+function renderNoWorkspace() {
+  root.innerHTML = `<div class="auth"><div class="card"><h1>Create a client workspace</h1><p class="muted">Each client gets its own configuration, data and users.</p>
+    <form id="wsf" class="stack"><div><label>Workspace name</label><input name="name" required></div><button class="btn primary">Create</button></form></div></div>`;
+  document.getElementById("wsf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/workspaces", Object.fromEntries(new FormData(e.target))); S.me = await api("/api/me"); location.hash = "#/setup"; render(); }); };
+}
+
+// ------------------------------------------------------------ data helpers
+async function records(kind, params) {
+  const q = new URLSearchParams(params || {}).toString();
+  return (await api(`/api/records/${kind}${q ? "?" + q : ""}`)).items;
+}
+async function loadConfig() {
+  if (S.keepDraft && S.meta && S.draft) { S.keepDraft = false; return S.meta; }
+  S.keepDraft = false;
+  S.meta = await api("/api/config"); S.draft = JSON.parse(JSON.stringify(S.meta.config)); return S.meta; }
+const head = (title, sub, actions) => `<div class="pagehead"><div class="grow"><h1>${title}</h1><div class="muted">${sub || ""}</div></div><div class="row">${actions || ""}</div></div>`;
+const emptyCard = (title, text, action) => `<div class="card empty"><b>${title}</b>${text}${action ? `<div style="margin-top:12px">${action}</div>` : ""}</div>`;
+
+// ------------------------------------------------------------ pages
+const PAGES = {}, AFTER = {};
+
+PAGES.dashboard = async () => {
+  const [m, cfg, accounts, sigs] = await Promise.all([api("/api/metrics"), api("/api/config"), records("account", { limit: 500 }), records("signal", { limit: 8 })]);
+  const top = accounts.filter((a) => a.score).sort((a, b) => b.score.total - a.score.total).slice(0, 8);
+  const done = cfg.completeness.filter((c) => c.done).length;
+  const t = m.targets || {};
+  const qualified = m.funnel.find((f) => f.stage === "Qualified").n;
+  return head(esc(S.me.tenant.name), `Connected GTM pipeline · last live scan ${ago(m.last_scan_at)}`,
+    `<a class="btn" href="#/signals">Review signals</a>`) +
+    (!S.me.ai.claude && !S.me.ai.openai ? `<div class="banner">Rule-based mode: signals are fetched live with real source links, but classification uses keyword rules and company names are marked as guesses. Add <span class="mono">ANTHROPIC_API_KEY</span> (and optionally <span class="mono">OPENAI_API_KEY</span>) for AI research, opportunity briefs, outreach and handovers.</div>` : "") +
+    `<div class="flow" style="margin-bottom:14px">${m.funnel.map((f) => `<div class="step"><div class="v">${f.n}</div><div class="l">${esc(f.stage)}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>
+    <div class="grid g4" style="margin-bottom:12px">
+      <div class="card kpi"><div class="l">Hot + High accounts</div><div class="v">${(m.tiers.Hot || 0) + (m.tiers.High || 0)}</div><div class="small faint">${m.tiers.Hot || 0} Hot · ${m.tiers.High || 0} High · ${m.tiers.Medium || 0} Medium</div></div>
+      <div class="card kpi"><div class="l">Qualified leads vs target</div><div class="v">${qualified}<span class="faint" style="font-size:15px"> / ${t.qualified_leads || "—"}</span></div><div class="bar"><i style="width:${t.qualified_leads ? Math.min(100, 100 * qualified / t.qualified_leads) : 0}%"></i></div></div>
+      <div class="card kpi"><div class="l">Reply rate</div><div class="v">${m.reply_rate == null ? "—" : m.reply_rate + "%"}</div><div class="small faint">replies ÷ messages sent</div></div>
+      <div class="card kpi"><div class="l">AI calls this month</div><div class="v">${m.usage.ai_calls || 0}</div><div class="small faint">${m.usage.fetches || 0} source fetches</div></div>
+    </div>
+    <div class="grid g2">
+      <div class="card"><div class="row between"><h2>Priority accounts</h2><a href="#/scoring" class="small">Scoring →</a></div>
+        ${top.length ? `<table><tr><th>Account</th><th>Tier</th><th class="num">Score</th><th>Confidence</th></tr>${top.map((a) => `<tr class="click" data-go="#/account/${a.id}"><td><b>${esc(a.name)}</b></td><td>${tierPill(a.score.tier)}</td><td class="num">${a.score.total}</td><td>${bandPill((a.search_confidence || {}).band)}</td></tr>`).join("")}</table>` : emptyCard("No accounts yet", "Run a live scan to discover accounts from buying signals.")}
+      </div>
+      <div class="card"><div class="row between"><h2>Latest buying signals</h2><a href="#/signals" class="small">All signals →</a></div>
+        ${sigs.length ? sigs.map((s) => `<div style="padding:7px 0;border-bottom:1px solid var(--line)"><div class="row between"><b>${esc(s.company)}</b>${confPill((s.confidence || {}).class)}</div><div class="small">${ext(s.source_url, s.title)}</div><div class="small faint">${esc(s.publisher)} · ${fmtDate(s.published_at)} · ${esc(s.type_label)}</div></div>`).join("") : emptyCard("No signals yet", "Click Scan now.")}
+      </div>
+      <div class="card"><h2>Signal mix</h2>${Object.entries(m.signals_by_type).sort((a, b) => b[1] - a[1]).map(([k, v]) => {
+        const max = Math.max(...Object.values(m.signals_by_type));
+        return `<div style="margin:6px 0"><div class="row between small"><span>${esc(k)}</span><span class="num">${v}</span></div><div class="bar"><i style="width:${100 * v / max}%"></i></div></div>`;
+      }).join("") || '<p class="muted">No signals yet.</p>'}</div>
+      <div class="card"><div class="row between"><h2>Setup</h2><span class="pill ${done === cfg.completeness.length ? "ok" : "warn"}">${done}/${cfg.completeness.length}</span></div>
+        ${cfg.completeness.map((c) => `<div class="row small" style="margin:4px 0">${c.done ? "✅" : "⬜️"} ${esc(c.item)}</div>`).join("")}
+        <div style="margin-top:8px"><a class="btn sm" href="#/setup">Open client setup</a></div></div>
+    </div>`;
+};
+
+// ---------- Module 1: setup
+PAGES.setup = async () => {
+  await loadConfig();
+  const d = S.draft, m = S.meta;
+  const tab = S.arg || "assistant";
+  const tabs = [["assistant", "AI setup assistant"], ["company", "Company & offer"], ["icp", "ICP & personas"], ["channels", "Objectives & channels"], ["signals", "Signals & research"]];
+  const ro = can("configure") ? "" : "disabled";
+  let body = "";
+  if (tab === "assistant") {
+    body = `<div class="card"><h2>Describe the client in plain language</h2>
+      <p class="muted">The assistant turns this into a structured GTM configuration you can review before saving. It reads the website too.</p>
+      <div class="field"><label>Website (optional)</label><input id="as_web" placeholder="https://client.com" value="${esc(d.company.website)}" ${ro}></div>
+      <div class="field"><label>What the client sells, to whom, where, and what a good buying signal looks like</label>
+      <textarea id="as_text" rows="7" placeholder="Example: We provide custody services for foreign funds investing in India. Target hedge funds and family offices in Singapore, the UK and the US with an India allocation. Buyers are COOs and Heads of Operations. Email is not allowed in the EU. We want 20 qualified leads in 90 days." ${ro}></textarea></div>
+      <button class="btn primary" data-act="assist" ${ro}>Generate configuration</button>
+      <div id="as_out" style="margin-top:14px"></div></div>`;
+  } else if (tab === "company") {
+    body = `<div class="card"><h2>Company</h2><div class="grid g2">
+      ${inp("company.name", "Company name", d.company.name)}${inp("company.website", "Website", d.company.website)}</div>
+      ${area("company.value_prop", "Value proposition", d.company.value_prop, 3)}
+      ${area("company.competitors", "Competitors (one per line)", lines(d.company.competitors), 3, "lines")}</div>
+      <div class="card"><div class="row between"><h2>Products and services</h2><button class="btn sm" data-act="addrow" data-path="company.products" data-tpl='{"name":"","description":""}' ${ro}>+ Add</button></div>
+      ${d.company.products.map((p, i) => `<div class="grid g3" style="grid-template-columns:1fr 2fr auto;align-items:end">${inp(`company.products.${i}.name`, "Name", p.name)}${inp(`company.products.${i}.description`, "Description", p.description)}<div class="field"><button class="btn sm bad" data-act="delrow" data-path="company.products" data-i="${i}" ${ro}>Remove</button></div></div>`).join("") || '<p class="muted">No products yet.</p>'}</div>`;
+  } else if (tab === "icp") {
+    body = `<div class="card"><h2>Ideal customer profile</h2><div class="grid g2">
+      ${area("icp.industries", "Target industries (one per line)", lines(d.icp.industries), 4, "lines")}
+      ${area("icp.regions", "Target regions (one per line)", lines(d.icp.regions), 4, "lines")}
+      ${area("icp.countries", "Target countries (one per line)", lines(d.icp.countries), 3, "lines")}
+      ${area("icp.exclusions", "Exclusions: companies or patterns to skip (one per line)", lines(d.icp.exclusions), 3, "lines")}
+      ${inp("icp.company_size", "Company size", d.icp.company_size)}${inp("icp.revenue", "Revenue range", d.icp.revenue)}</div>
+      ${area("icp.description", "ICP description", d.icp.description, 3)}</div>
+      <div class="card"><div class="row between"><h2>Buyer personas (buying committee)</h2><button class="btn sm" data-act="addrow" data-path="personas" data-tpl='{"role":"influencer","label":"","titles":[],"concern":"","outreach_rule":""}' ${ro}>+ Add</button></div>
+      ${d.personas.map((p, i) => `<div class="grid" style="grid-template-columns:150px 1fr 1fr 1fr auto;align-items:end;gap:8px">
+        <div class="field"><label>Role</label><select data-bind="personas.${i}.role" ${ro}>${["economic_buyer", "decision_owner", "influencer", "approver", "gatekeeper"].map((r) => `<option value="${r}" ${p.role === r ? "selected" : ""}>${roleLabel(r)}</option>`).join("")}</select></div>
+        ${inp(`personas.${i}.titles`, "Typical titles (comma)", (p.titles || []).join(", "), "csv")}${inp(`personas.${i}.concern`, "Why they matter", p.concern)}${inp(`personas.${i}.outreach_rule`, "Outreach rule", p.outreach_rule)}
+        <div class="field"><button class="btn sm bad" data-act="delrow" data-path="personas" data-i="${i}" ${ro}>×</button></div></div>`).join("")}</div>`;
+  } else if (tab === "channels") {
+    const tg = d.objectives.sales_targets || {};
+    body = `<div class="card"><h2>Business objectives and sales targets</h2>${area("objectives.business", "Objectives (one per line)", lines(d.objectives.business), 3, "lines")}
+      <div class="grid g3">${inp("objectives.sales_targets.qualified_leads", "Qualified leads target", tg.qualified_leads, "num")}${inp("objectives.sales_targets.meetings", "Meetings target", tg.meetings, "num")}${inp("objectives.sales_targets.period", "Period", tg.period)}</div></div>
+      <div class="card"><h2>Outreach channels</h2>${inp("channels.preferred", "Preferred channels (comma)", (d.channels.preferred || []).join(", "), "csv")}
+      <div class="row between" style="margin-top:6px"><h3>Channel rules by region</h3><button class="btn sm" data-act="addrow" data-path="channels.regions" data-tpl='{"region":"","email_allowed":true,"linkedin_allowed":true,"notes":""}' ${ro}>+ Add region</button></div>
+      <p class="small muted">Outreach drafts automatically drop channels a region does not allow. The first row is the default.</p>
+      ${d.channels.regions.map((r, i) => `<div class="grid" style="grid-template-columns:1fr 110px 120px 2fr auto;gap:8px;align-items:end">${inp(`channels.regions.${i}.region`, "Region", r.region)}
+        ${chk(`channels.regions.${i}.email_allowed`, "Email allowed", r.email_allowed)}${chk(`channels.regions.${i}.linkedin_allowed`, "LinkedIn allowed", r.linkedin_allowed)}${inp(`channels.regions.${i}.notes`, "Notes / lawful basis", r.notes)}
+        <div class="field"><button class="btn sm bad" data-act="delrow" data-path="channels.regions" data-i="${i}" ${ro}>×</button></div></div>`).join("")}</div>`;
+  } else if (tab === "signals") {
+    const s = d.signals;
+    body = `<div class="card"><h2>Signal types to watch</h2><div class="grid g2">${m.signal_types.map((t) => `<label class="row" style="font-weight:500;color:var(--text)"><input type="checkbox" style="width:auto" data-sigtype="${t.key}" ${s.types.includes(t.key) ? "checked" : ""} ${ro}> ${esc(t.label)} <span class="faint small">(default ${t.default_strength})</span></label>`).join("")}</div></div>
+      <div class="card"><h2>Where to look</h2>
+      ${area("signals.queries", "News search queries (one per line). Leave empty to derive from industries.", lines(s.queries), 6, "lines")}
+      ${area("signals.feeds", "RSS / Atom feeds (regulators, trade press, exchanges), one URL per line", lines(s.feeds), 4, "lines")}
+      <div class="field"><label>News regions</label><div class="row">${m.news_regions.map((r) => `<label class="row small" style="font-weight:500;margin:0 8px 0 0"><input type="checkbox" style="width:auto" data-region="${r}" ${s.news_regions.includes(r) ? "checked" : ""} ${ro}> ${r}</label>`).join("")}</div></div>
+      <div class="grid g3">${inp("signals.lookback_days", "Look-back window (days)", s.lookback_days, "num")}${inp("signals.max_items", "Max items per scan", s.max_items, "num")}
+      <div class="field"><label>Automatic scan</label><select data-bind="signals.schedule" ${ro}>${["off", "daily", "weekly"].map((o) => `<option ${(s.schedule || "off") === o ? "selected" : ""}>${o}</option>`).join("")}</select></div></div></div>
+      <div class="card"><h2>Research instructions</h2>${area("research_instructions", "What the AI researchers should prioritise and avoid", d.research_instructions, 4)}
+      ${area("discovery_questions", "First-call discovery questions (one per line)", lines(d.discovery_questions), 5, "lines")}</div>`;
+  }
+  return head("Client setup", "Each client configures its own ICP, offer, signals, channels and research rules. Nothing is hard-coded.",
+    can("configure") ? `<button class="btn primary" data-act="saveconfig">Save configuration</button>` : `<span class="pill">Read only (${S.me.tenant.role})</span>`) +
+    (m.issues.length ? `<div class="banner">${m.issues.map(esc).join(" ")}</div>` : "") +
+    `<div class="tabs">${tabs.map(([k, l]) => `<a href="#/setup/${k}" class="${tab === k ? "on" : ""}">${l}</a>`).join("")}</div>` + body;
+};
+function inp(path, label, val, t) { return `<div class="field"><label>${esc(label)}</label><input data-bind="${path}" data-t="${t || "text"}" value="${esc(val == null ? "" : val)}" ${can("configure") ? "" : "disabled"}></div>`; }
+function area(path, label, val, rows, t) { return `<div class="field"><label>${esc(label)}</label><textarea data-bind="${path}" data-t="${t || "text"}" rows="${rows || 3}" ${can("configure") ? "" : "disabled"}>${esc(val || "")}</textarea></div>`; }
+function chk(path, label, val) { return `<div class="field"><label>${esc(label)}</label><input type="checkbox" style="width:auto" data-bind="${path}" data-t="bool" ${val ? "checked" : ""} ${can("configure") ? "" : "disabled"}></div>`; }
+
+function setPath(obj, path, val) {
+  const ks = path.split(".");
+  let o = obj;
+  ks.slice(0, -1).forEach((k) => { if (o[k] == null) o[k] = {}; o = o[k]; });
+  o[ks[ks.length - 1]] = val;
+}
+function getPath(obj, path) { return path.split(".").reduce((o, k) => (o == null ? o : o[k]), obj); }
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!el.dataset || !el.dataset.bind || !S.draft) return;
+  const t = el.dataset.t;
+  let v = t === "bool" ? el.checked : el.value;
+  if (t === "lines") v = el.value.split("\n").map((x) => x.trim()).filter(Boolean);
+  if (t === "csv") v = el.value.split(",").map((x) => x.trim()).filter(Boolean);
+  if (t === "num") v = el.value === "" ? 0 : Number(el.value);
+  setPath(S.draft, el.dataset.bind, v);
+  if (el.dataset.bind.startsWith("scoring.weights")) updateWeightSum();
+});
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  if (!S.draft) return;
+  if (el.dataset && el.dataset.bind && (el.tagName === "SELECT" || el.type === "checkbox")) {
+    setPath(S.draft, el.dataset.bind, el.dataset.t === "bool" ? el.checked : el.value);
+  }
+  if (el.dataset && el.dataset.sigtype) {
+    const set = new Set(S.draft.signals.types); el.checked ? set.add(el.dataset.sigtype) : set.delete(el.dataset.sigtype); S.draft.signals.types = [...set];
+  }
+  if (el.dataset && el.dataset.region) {
+    const set = new Set(S.draft.signals.news_regions); el.checked ? set.add(el.dataset.region) : set.delete(el.dataset.region); S.draft.signals.news_regions = [...set];
+  }
+});
+
+// ---------- Module 2: signals
+PAGES.signals = async () => {
+  const f = S.filters.signals || (S.filters.signals = { q: "", type: "", conf: "", status: "active" });
+  let items = await records("signal", { limit: 800 });
+  const all = items.length;
+  if (S.demoOnly) items = items.filter((s) => s.pinned);
+  if (f.status === "active") items = items.filter((s) => s.status !== "dismissed"); else if (f.status) items = items.filter((s) => s.status === f.status);
+  if (f.type) items = items.filter((s) => s.type === f.type);
+  if (f.conf) items = items.filter((s) => (s.confidence || {}).class === f.conf);
+  if (f.q) items = items.filter((s) => JSON.stringify(s).toLowerCase().includes(f.q.toLowerCase()));
+  items.sort((a, b) => (b.pinned - a.pinned) || ((b.published_at || 0) - (a.published_at || 0)));
+  const types = [...new Set((await records("signal", { limit: 800 })).map((s) => s.type + "|" + s.type_label))];
+  return head("Buying signals", `Live, dated public signals with source links. ${all} total${S.demoOnly ? " · showing your pinned demo set" : ""}.`,
+    can("write") ? `<button class="btn" data-act="addsignal">+ Add from URL</button><button class="btn" data-act="customscan">Scan a custom query</button>` : "") +
+    `<div class="card" style="margin-bottom:12px"><div class="row">
+      <input id="f_q" placeholder="Search signals, companies, publishers" value="${esc(f.q)}" style="flex:2;min-width:200px">
+      <select id="f_type" style="flex:1;min-width:150px"><option value="">All signal types</option>${types.map((t) => { const [k, l] = t.split("|"); return `<option value="${k}" ${f.type === k ? "selected" : ""}>${esc(l)}</option>`; }).join("")}</select>
+      <select id="f_conf" style="flex:1;min-width:150px"><option value="">All confidence</option>${["Verified", "Strongly supported", "Partially verified", "Unverified", "Conflicting evidence"].map((c) => `<option ${f.conf === c ? "selected" : ""}>${c}</option>`).join("")}</select>
+      <select id="f_status" style="flex:1;min-width:130px">${[["active", "Not dismissed"], ["", "All"], ["new", "New"], ["reviewed", "Reviewed"], ["promoted", "Has opportunity"], ["dismissed", "Dismissed"]].map(([v, l]) => `<option value="${v}" ${f.status === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+    </div></div>` +
+    (items.length ? items.map(signalCard).join("") : emptyCard(S.demoOnly ? "No pinned signals" : "No signals match", S.demoOnly ? "Turn off “Demo set only”, then pin (☆) the signals you want to show." : "Run a live scan or change the filters.", can("write") ? `<button class="btn primary" data-act="scan">Scan now</button>` : ""));
+};
+AFTER.signals = () => {
+  const f = S.filters.signals;
+  const bind = (id, k) => { const el = document.getElementById(id); el.onchange = () => { f[k] = el.value; render(); }; };
+  bind("f_type", "type"); bind("f_conf", "conf"); bind("f_status", "status");
+  const q = document.getElementById("f_q");
+  q.onkeydown = (e) => { if (e.key === "Enter") { f.q = q.value; render(); } };
+};
+function signalCard(s) {
+  const c = s.confidence || {}, inf = s.inference || {}, facts = s.facts || {};
+  return `<div class="card signal">
+    <div class="row between"><div class="t">${ext(s.source_url, s.title)}</div>
+      <div class="row">${s.pinned ? P("acc", "★ Demo set") : ""}${confPill(c.class)}</div></div>
+    <div class="row small muted" style="margin:4px 0 8px">${esc(s.publisher || s.publisher_domain)} · published ${fmtDate(s.published_at)} · detected ${ago(s.detected_at)} · ${P("line", s.type_label)} ${strengthPill(s.strength)} ${s.status === "dismissed" ? P("", "dismissed") : ""}</div>
+    <div class="row small" style="margin-bottom:8px">Company: <b>${s.account_id ? `<a href="#/account/${s.account_id}">${esc(s.company)}</a>` : esc(s.company)}</b>
+      ${s.company_in_source ? P("ok", "confirmed in source") : P("warn", "not confirmed")}</div>
+    <div class="grid g2">
+      <div class="facts small"><div class="tag-fact">Fact · from the source</div>“${esc(facts.evidence_quote || s.title)}”${facts.summary && facts.summary !== s.title ? `<div class="muted" style="margin-top:4px">${esc(facts.summary.slice(0, 280))}</div>` : ""}</div>
+      <div class="infer small"><div class="tag-inf">Inference · ${esc(inf.by || "")}</div>Relevance ${inf.relevance || 0}/100. ${esc(inf.relevance_note || "")}<div style="margin-top:4px"><b>Next:</b> ${esc(inf.recommended_action || "")}</div></div>
+    </div>
+    ${c.reasons ? `<details style="margin-top:8px"><summary>Why “${esc(c.class)}” (evidence score ${c.score})</summary><ul class="small muted">${c.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : ""}
+    ${can("write") ? `<div class="row" style="margin-top:10px">
+      <button class="btn sm ok" data-act="verifysig" data-id="${s.id}">✓ Verified</button>
+      <button class="btn sm bad" data-act="conflictsig" data-id="${s.id}">Conflicting</button>
+      <button class="btn sm" data-act="fixcompany" data-id="${s.id}" data-v="${esc(s.company)}">Set company</button>
+      <button class="btn sm" data-act="sigopp" data-id="${s.id}">→ Opportunity</button>
+      <button class="btn sm" data-act="pin" data-id="${s.id}" data-v="${s.pinned ? 0 : 1}">${s.pinned ? "★ Unpin" : "☆ Pin for demo"}</button>
+      <button class="btn sm" data-act="dismiss" data-id="${s.id}">Dismiss</button></div>` : ""}
+  </div>`;
+}
+
+// ---------- Module 3: opportunities
+PAGES.opportunities = async () => {
+  let items = await records("opportunity", { limit: 500 });
+  const f = S.filters.opp || (S.filters.opp = { status: "" });
+  if (f.status) items = items.filter((o) => o.status === f.status);
+  const order = { "Strong opportunity": 0, Possible: 1, Watch: 2, "Not relevant": 3 };
+  items.sort((a, b) => order[a.status] - order[b.status] || b.created_at - a.created_at);
+  return head("Opportunities", "Signals turned into opportunity briefs: a status and a written rationale, never a number.",
+    `<select id="f_os" style="width:auto"><option value="">All statuses</option>${Object.keys(order).map((s) => `<option ${f.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>`) +
+    (items.length ? items.map((o) => `<div class="card">
+      <div class="row between"><h2 style="margin:0">${o.account_id ? `<a href="#/account/${o.account_id}">${esc(o.company)}</a>` : esc(o.company)}</h2>
+        <div class="row">${oppPill(o.status)}${can("write") ? `<select data-act-change="oppstatus" data-id="${o.id}" style="width:auto">${Object.keys(order).map((s) => `<option ${o.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>` : ""}</div></div>
+      <div class="facts small" style="margin:10px 0"><div class="tag-fact">What happened (source)</div>${esc(o.what_happened)}
+        <div style="margin-top:4px">${(o.evidence || []).map((e) => ext(e.url, (e.publisher || "source") + ", " + fmtDate(e.date))).join(" · ")}</div></div>
+      <div class="infer small"><div class="tag-inf">Analysis (inference · ${esc(o.generated_by)})</div>
+        <div class="grid g2" style="margin-top:4px">
+          <div><b>Why it matters:</b> ${esc(o.why_it_matters)}</div><div><b>Likely business problem:</b> ${esc(o.business_problem)}</div>
+          <div><b>Relevant offer:</b> ${esc(o.relevant_offer)}</div><div><b>Why a potential buyer:</b> ${esc(o.why_buyer)}</div>
+          <div><b>Likely impact:</b> ${esc(o.business_impact)}</div><div><b>Recommended approach:</b> ${esc(o.recommended_approach)}</div></div>
+        <div style="margin-top:6px"><b>Rationale:</b> ${esc(o.rationale)}</div>
+        ${(o.open_questions || []).length ? `<div style="margin-top:6px"><b>Still to confirm:</b> ${o.open_questions.map(esc).join(" · ")}</div>` : ""}</div>
+      ${can("write") ? `<div class="row" style="margin-top:10px"><a class="btn sm" href="#/account/${o.account_id}">Open account</a><button class="btn sm" data-act="gencontent" data-acc="${o.account_id}" data-opp="${o.id}">Generate content</button></div>` : ""}
+    </div>`).join("") : emptyCard("No opportunities yet", "Opportunities are built automatically from relevant signals, or from a signal's “→ Opportunity” button."));
+};
+AFTER.opportunities = () => { const el = document.getElementById("f_os"); el.onchange = () => { S.filters.opp.status = el.value; render(); }; };
+
+// ---------- Module 4: confidence
+PAGES.confidence = async () => {
+  const [accounts, sigs] = await Promise.all([records("account", { limit: 1000 }), records("signal", { limit: 1000 })]);
+  const counts = {};
+  sigs.forEach((s) => { const k = (s.confidence || {}).class || "Not scored"; counts[k] = (counts[k] || 0) + 1; });
+  const rows = accounts.filter((a) => a.search_confidence).sort((a, b) => ({ High: 0, Medium: 1, Low: 2 }[a.search_confidence.band] - { High: 0, Medium: 1, Low: 2 }[b.search_confidence.band]));
+  return head("Search confidence & evidence validation", "How much the evidence can be trusted. AI inference is never treated as confirmed fact.") +
+    `<div class="grid g5" style="margin-bottom:12px">${["Verified", "Strongly supported", "Partially verified", "Unverified", "Conflicting evidence"].map((c) => `<div class="card kpi"><div class="l">${c}</div><div class="v">${counts[c] || 0}</div></div>`).join("")}</div>
+    <div class="card" style="margin-bottom:12px"><h2>How evidence is scored</h2><div class="grid g3 small muted">
+      <div><b>Source authority</b>: regulator and exchange > major publisher > other.</div><div><b>Freshness</b>: days since publication.</div>
+      <div><b>Cross-source confirmation</b>: independent publishers on the same account and signal type.</div><div><b>Evidence relevance</b>: fit to the client's offer (inference).</div>
+      <div><b>Data completeness</b>: company confirmed, date, link, verbatim quote.</div><div><b>Extraction reliability</b>: person > AI > rules.</div></div>
+      <p class="small" style="margin-top:8px">Bands per account: <b>High</b> = 2+ signal categories, recent, specific. Escalate only after human validation. <b>Medium</b> = nurture, no sales escalation. <b>Low</b> = monitor only, no outreach.</p></div>
+    <div class="card tablewrap"><h2>Accounts by confidence band</h2>${rows.length ? `<table><tr><th>Account</th><th>Band</th><th class="num">Categories</th><th class="num">Recent</th><th>Specific</th><th>Latest signal</th><th>Next step</th><th>Human validated</th></tr>
+      ${rows.map((a) => { const b = a.search_confidence; return `<tr><td><a href="#/account/${a.id}"><b>${esc(a.name)}</b></a></td><td>${bandPill(b.band)}</td><td class="num">${b.categories}</td><td class="num">${b.recent_signals}</td><td>${b.specific ? "Yes" : "No"}</td><td>${fmtDate(b.latest_signal_at)}</td><td class="small">${esc(b.next_step)}</td>
+        <td>${b.human_validated ? P("ok", "Validated by " + (b.validated_by || "")) : can("approve") ? `<button class="btn sm" data-act="validateconf" data-id="${a.id}">Validate</button>` : P("", "No")}</td></tr>`; }).join("")}</table>` : '<p class="muted">No accounts yet.</p>'}</div>`;
+};
+
+// ---------- Module 5: accounts
+PAGES.accounts = async () => {
+  const [accounts, sigs, lists, contacts] = await Promise.all([records("account", { limit: 1000 }), records("signal", { limit: 2000 }), records("list"), records("contact", { limit: 2000 })]);
+  const f = S.filters.acc || (S.filters.acc = { list: "", q: "", hide: true });
+  const sc = {}, cc = {};
+  sigs.forEach((s) => { if (s.account_id) sc[s.account_id] = (sc[s.account_id] || 0) + 1; });
+  contacts.forEach((c) => { cc[c.account_id] = (cc[c.account_id] || 0) + 1; });
+  let rows = accounts;
+  if (f.list) rows = rows.filter((a) => (a.lists || []).includes(f.list));
+  if (f.q) rows = rows.filter((a) => a.name.toLowerCase().includes(f.q.toLowerCase()));
+  if (f.hide) rows = rows.filter((a) => !a.excluded);
+  rows.sort((a, b) => ((b.score || {}).total || 0) - ((a.score || {}).total || 0));
+  return head("Accounts", "Organisations behind the opportunities. Discovered from signals or added by you, grouped into lists and research projects.",
+    `${can("write") ? `<button class="btn" data-act="newlist">+ New list</button><button class="btn primary" data-act="addaccount">+ Add account</button>` : ""}<a class="btn" href="/api/export/account.csv">Export CSV</a>`) +
+    `<div class="card" style="margin-bottom:12px"><div class="row"><input id="fa_q" placeholder="Search accounts" value="${esc(f.q)}" style="flex:2;min-width:180px">
+      <select id="fa_l" style="flex:1;min-width:160px"><option value="">All accounts</option>${lists.map((l) => `<option value="${l.id}" ${f.list === l.id ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>
+      <label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="fa_h" style="width:auto" ${f.hide ? "checked" : ""}> Hide excluded</label></div></div>
+    <div class="card tablewrap">${rows.length ? `<table><tr><th>Account</th><th>Tier</th><th class="num">Score</th><th>Confidence</th><th class="num">Signals</th><th class="num">People</th><th>Website</th><th>Origin</th></tr>
+      ${rows.map((a) => `<tr class="click" data-go="#/account/${a.id}"><td><b>${esc(a.name)}</b>${a.excluded ? " " + P("bad", "excluded") : ""}<div class="small faint">${esc((a.facts || {}).industry || "")}</div></td>
+        <td>${tierPill((a.score || {}).tier)}</td><td class="num">${(a.score || {}).total ?? "—"}</td><td>${bandPill((a.search_confidence || {}).band)}</td>
+        <td class="num">${sc[a.id] || 0}</td><td class="num">${cc[a.id] || 0}</td><td class="small">${a.website ? (a.website_verified ? "✅ " : "") + esc(a.website.replace(/^https?:\/\//, "")) : '<span class="faint">add website</span>'}</td><td class="small muted">${esc(a.origin)}</td></tr>`).join("")}</table>`
+      : emptyCard("No accounts", "Run a scan, or add an account by hand.")}</div>`;
+};
+AFTER.accounts = () => {
+  const f = S.filters.acc;
+  document.getElementById("fa_l").onchange = (e) => { f.list = e.target.value; render(); };
+  document.getElementById("fa_h").onchange = (e) => { f.hide = e.target.checked; render(); };
+  document.getElementById("fa_q").onkeydown = (e) => { if (e.key === "Enter") { f.q = e.target.value; render(); } };
+};
+
+PAGES.account = async () => {
+  const d = await api(`/api/accounts/${S.arg}/full`);
+  S.cache.account = d;
+  const a = d.account, sc = a.score || {}, facts = a.facts || {}, src = a.field_sources || {}, conf = a.search_confidence || {};
+  const factRows = Object.entries(facts).filter(([k, v]) => v && (!Array.isArray(v) || v.length));
+  return `<div class="small" style="margin-bottom:6px"><a href="#/accounts">← Accounts</a></div>` +
+    head(esc(a.name), `${a.website ? ext(a.website.startsWith("http") ? a.website : "https://" + a.website, a.website) : '<span class="faint">No website yet</span>'} · ${esc(a.verification || "")} · origin: ${esc(a.origin)}`,
+      can("write") ? `<button class="btn" data-act="editaccount">Edit</button><button class="btn" data-act="enrich" data-id="${a.id}">Research website</button><button class="btn" data-act="rescore" data-id="${a.id}">Rescore</button><button class="btn" data-act="gencontent" data-acc="${a.id}">Generate content</button>` : "") +
+    `<div class="grid g4" style="margin-bottom:12px">
+      <div class="card kpi"><div class="l">GTM priority score</div><div class="v">${sc.total ?? "—"}</div><div>${tierPill(sc.tier)}</div></div>
+      <div class="card kpi"><div class="l">Response SLA</div><div style="font-weight:600;margin-top:6px">${esc(sc.sla || "—")}</div>${sc.gate ? `<div class="small" style="color:var(--warn)">${esc(sc.gate)}</div>` : ""}</div>
+      <div class="card kpi"><div class="l">Search confidence</div><div style="margin-top:6px">${bandPill(conf.band)}</div><div class="small muted">${esc(conf.next_step || "")}</div></div>
+      <div class="card kpi"><div class="l">Pipeline</div><div class="small" style="margin-top:6px">${d.signals.length} signals · ${d.opportunities.length} opportunities · ${d.contacts.length} people · ${d.leads.length} leads · ${d.handovers.length} handovers</div></div></div>
+    <div class="grid g2">
+      <div class="card"><h2>Why this score</h2><table class="breakdown"><tr><th>Factor</th><th class="num">Weight</th><th class="num">Factor</th><th class="num">Points</th></tr>
+        ${(sc.breakdown || []).map((b) => `<tr><td><b>${esc(b.label)}</b><div class="small muted">${esc(b.reason)}</div></td><td class="num">${b.weight}</td><td class="num">${b.factor}</td><td class="num">${b.points}</td></tr>`).join("")}</table></div>
+      <div class="card"><h2>Company intelligence</h2>${factRows.length ? `<table>${factRows.map(([k, v]) => `<tr><td class="small muted" style="width:34%">${esc(k.replace(/_/g, " "))}</td><td class="small">${esc(Array.isArray(v) ? v.join(", ") : v)}${src[k] ? `<div>${src[k].startsWith("http") ? ext(src[k], "source") : `<span class="faint">${esc(src[k])}</span>`}</div>` : ""}</td></tr>`).join("")}</table>` : `<p class="muted">Add the official website, then click “Research website”. Facts are read from the company's own pages with a link to each.</p>`}
+        ${(a.inference || {}).challenges ? `<div class="infer small" style="margin-top:8px"><div class="tag-inf">Likely challenges (inference)</div>${a.inference.challenges.map(esc).join(" · ")}</div>` : ""}</div>
+      <div class="card"><h2>Account ecosystem</h2><table>${(a.ecosystem || []).map((e, i) => `<tr><td class="small muted" style="width:34%">${esc(e.role)}</td><td class="small">${esc(e.value)} ${e.verified ? P("ok", "verified") : P("warn", "unverified")} ${e.source_url ? ext(e.source_url, "source") : ""}</td></tr>`).join("")}</table>
+        ${can("write") ? `<button class="btn sm" data-act="editeco" style="margin-top:8px">Edit ecosystem</button>` : ""}</div>
+      <div class="card"><div class="row between"><h2>Buying committee</h2>${can("write") ? `<button class="btn sm" data-act="addcontact" data-id="${a.id}">+ Add person</button>` : ""}</div>
+        <table>${d.committee.map((c) => `<tr><td class="small"><b>${esc(c.label)}</b><div class="faint">${esc((c.titles || []).join(", "))}</div></td><td>${P(c.verified ? "ok" : c.named ? "warn" : "line", c.status)}</td></tr>`).join("")}</table></div>
+    </div>
+    <div class="card" style="margin-top:12px"><h2>Decision makers</h2>${contactsTable(d.contacts, false)}</div>
+    <div class="card"><h2>Signals</h2>${d.signals.length ? d.signals.map((s) => `<div style="padding:6px 0;border-bottom:1px solid var(--line)" class="small"><div class="row between">${ext(s.source_url, s.title)}${confPill((s.confidence || {}).class)}</div><span class="faint">${esc(s.publisher)} · ${fmtDate(s.published_at)} · ${esc(s.type_label)} · ${esc(s.strength)}</span></div>`).join("") : '<p class="muted">No signals linked.</p>'}</div>
+    <div class="card"><h2>Opportunities</h2>${d.opportunities.length ? d.opportunities.map((o) => `<div class="small" style="padding:6px 0;border-bottom:1px solid var(--line)">${oppPill(o.status)} <b>${esc(o.relevant_offer)}</b>: ${esc(o.why_it_matters)} <span class="faint">${esc(o.rationale)}</span></div>`).join("") : '<p class="muted">None yet.</p>'}</div>
+    <div class="grid g2"><div class="card"><h2>Outreach</h2>${d.sequences.length ? d.sequences.map((q) => `<div class="small" style="padding:4px 0">${esc(q.contact_name)} · ${P("line", q.status.replace("_", " "))} · ${q.steps.filter((s) => s.status === "sent").length}/${q.steps.length} sent <a href="#/outreach">open</a></div>`).join("") : '<p class="muted">No sequences.</p>'}</div>
+      <div class="card"><h2>Leads and handover</h2>${d.leads.length ? d.leads.map((l) => `<div class="small" style="padding:4px 0">${esc(l.contact_name)} ${stagePill(l.status)} <a href="#/leads">open</a></div>`).join("") : '<p class="muted">No leads.</p>'}
+        ${d.handovers.map((h) => `<div class="small">Handover: ${P(h.status === "accepted" ? "ok" : h.status === "rejected" ? "bad" : "warn", h.status.replace("_", " "))} <a href="#/handover">open</a></div>`).join("")}</div></div>`;
+};
+
+function contactsTable(contacts, showAccount) {
+  if (!contacts.length) return `<p class="muted">No people yet. “Research website” reads the company's leadership pages; you can also add people with a source link.</p>`;
+  return `<div class="tablewrap"><table><tr><th>Name</th>${showAccount ? "<th>Account</th>" : ""}<th>Role in decision</th><th>Source</th><th>Status</th><th></th></tr>
+    ${contacts.map((c) => `<tr><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.title)}</div>${c.email ? `<div class="small">${esc(c.email)}</div>` : ""}${c.profile_url ? `<div class="small">${ext(c.profile_url, "profile")}</div>` : ""}</td>
+      ${showAccount ? `<td><a href="#/account/${c.account_id}">${esc(c.account_name || "account")}</a></td>` : ""}
+      <td class="small">${roleLabel(c.role)}</td><td class="small">${ext(c.source_url, (c.source_type || "").replace("_", " ") || "source")}</td>
+      <td>${c.verified ? P("ok", "Verified") : P("warn", "Unverified")}<div class="small faint">${esc(c.verification_note || "")}</div></td>
+      <td><div class="row">${can("write") ? `<button class="btn sm" data-act="verifycontact" data-id="${c.id}" data-v="${c.verified ? 0 : 1}">${c.verified ? "Unverify" : "Verify"}</button>
+        <button class="btn sm primary" data-act="draftoutreach" data-id="${c.id}" ${c.verified ? "" : 'title="Verify first"'}>Draft outreach</button>` : ""}</div></td></tr>`).join("")}</table></div>`;
+}
+
+// ---------- Module 6: decision makers
+PAGES.people = async () => {
+  const [contacts, accounts] = await Promise.all([records("contact", { limit: 2000 }), records("account", { limit: 2000 })]);
+  const names = Object.fromEntries(accounts.map((a) => [a.id, a.name]));
+  contacts.forEach((c) => (c.account_name = names[c.account_id]));
+  const f = S.filters.people || (S.filters.people = { v: "" });
+  let rows = contacts;
+  if (f.v) rows = rows.filter((c) => (f.v === "y") === !!c.verified);
+  return head("Decision makers", "Buying-committee members mapped to accounts. Every person has a source link; nobody is invented, and unverified people are never shown as verified.",
+    `<select id="fp_v" style="width:auto"><option value="">All</option><option value="y" ${f.v === "y" ? "selected" : ""}>Verified</option><option value="n" ${f.v === "n" ? "selected" : ""}>Unverified</option></select><a class="btn" href="/api/export/contact.csv">Export CSV</a>`) +
+    `<div class="banner info">Allowed sources: company leadership pages, public professional profiles checked by a person, conference and press releases, and licensed databases within their terms. Personal social media accounts are never scraped.</div>
+    <div class="card">${contactsTable(rows, true)}</div>`;
+};
+AFTER.people = () => { document.getElementById("fp_v").onchange = (e) => { S.filters.people.v = e.target.value; render(); }; };
+
+// ---------- Module 7: scoring
+PAGES.scoring = async () => {
+  await loadConfig();
+  const accounts = (await records("account", { limit: 2000 })).filter((a) => a.score && !a.excluded).sort((a, b) => b.score.total - a.score.total);
+  const w = S.draft.scoring.weights, t = S.draft.scoring.tiers, sla = S.draft.scoring.sla, labels = S.meta.weight_labels;
+  return head("Dynamic GTM scoring", "Configurable weights per client. Every score explains itself.", can("configure") ? `<button class="btn primary" data-act="savescoring">Save and rescore all</button>` : "") +
+    `<div class="grid g2"><div class="card"><h2>Weights <span id="wsum" class="pill"></span></h2>
+      ${Object.keys(w).map((k) => `<div class="row" style="margin:6px 0"><span style="flex:1">${esc(labels[k])}</span><input type="number" min="0" max="100" style="width:80px" data-bind="scoring.weights.${k}" data-t="num" value="${w[k]}" ${can("configure") ? "" : "disabled"}></div>`).join("")}</div>
+      <div class="card"><h2>Tiers and response SLA</h2>
+      ${[["hot", "Hot"], ["high", "High"], ["medium", "Medium"]].map(([k, l]) => `<div class="grid" style="grid-template-columns:90px 90px 1fr;gap:8px;align-items:end">${`<div class="field"><label>${l}</label>${tierPill(l)}</div>`}${inp("scoring.tiers." + k, "From score", t[k], "num")}${inp("scoring.sla." + k, "Action / SLA", sla[k])}</div>`).join("")}
+      ${inp("scoring.sla.nurture", "Nurture (below Medium): action", sla.nurture)}
+      <p class="small muted">Hot also needs a High search-confidence band, so a high number alone never triggers a 24-hour sales call.</p></div></div>
+    <div class="card tablewrap" style="margin-top:12px"><h2>Ranked accounts</h2>${accounts.length ? `<table><tr><th>#</th><th>Account</th><th>Tier</th><th class="num">Score</th>${Object.keys(w).map((k) => `<th class="num" title="${esc(labels[k])}">${esc(labels[k].split(" ")[0])}</th>`).join("")}</tr>
+      ${accounts.slice(0, 200).map((a, i) => `<tr class="click" data-go="#/account/${a.id}"><td class="faint">${i + 1}</td><td><b>${esc(a.name)}</b></td><td>${tierPill(a.score.tier)}</td><td class="num"><b>${a.score.total}</b></td>${a.score.breakdown.map((b) => `<td class="num small" title="${esc(b.reason)}">${b.points}</td>`).join("")}</tr>`).join("")}</table>` : '<p class="muted">No scored accounts yet.</p>'}</div>`;
+};
+AFTER.scoring = () => updateWeightSum();
+function updateWeightSum() {
+  const el = document.getElementById("wsum");
+  if (!el || !S.draft) return;
+  const sum = Object.values(S.draft.scoring.weights).reduce((a, b) => a + Number(b || 0), 0);
+  el.textContent = "Total " + sum + (sum === 100 ? " ✓" : " (must be 100)");
+  el.className = "pill " + (sum === 100 ? "ok" : "bad");
+}
+
+// ---------- Module 8: outreach
+PAGES.outreach = async () => {
+  const seqs = await records("sequence", { limit: 500 });
+  const order = { pending_approval: 0, approved: 1, active: 2, completed: 3 };
+  seqs.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || b.created_at - a.created_at);
+  return head("AI outreach engine", "Personalised sequences built from verified signals. A person approves every message before it is sent.") +
+    `<div class="banner info">Workflow: draft (AI) → edit → <b>approve</b> (admin or owner) → send from your email or LinkedIn tool → mark sent → log replies. Unapproved messages cannot be marked as sent.</div>` +
+    (seqs.length ? seqs.map((q) => `<div class="card"><div class="row between"><div><h2 style="margin:0">${esc(q.contact_name)} · <a href="#/account/${q.account_id}">${esc(q.account_name)}</a></h2>
+        <div class="small muted">Built on ${ext(q.signal_url, "this signal")} · ${esc(q.kind)} · drafted by ${esc(q.generated_by)} ${q.angle ? "· angle: " + esc(q.angle) : ""}</div>
+        <div class="small muted">Channel rule: ${esc(q.channel_rule.region || "Default")}: email ${q.channel_rule.email_allowed ? "allowed" : "<b>not allowed</b>"}, LinkedIn ${q.channel_rule.linkedin_allowed ? "allowed" : "not allowed"}</div></div>
+        ${P(q.status === "pending_approval" ? "warn" : q.status === "approved" ? "ok" : "acc", q.status.replace("_", " "))}</div>
+      ${q.steps.map((s) => `<div class="sep"></div><div class="row between"><div class="row"><b>Step ${s.n}</b> ${P("line", "Day " + s.day)} ${P("info", s.channel)} ${P(s.status === "sent" ? "ok" : s.status === "approved" ? "acc" : "warn", s.status)}
+          ${s.checks && !s.checks.references_account_or_signal ? P("bad", "does not mention the account or signal") : ""}</div><span class="small faint">${esc(s.purpose)}</span></div>
+        ${s.status === "sent" ? `<div class="msg" style="margin-top:6px">${s.subject ? "<b>" + esc(s.subject) + "</b>\n\n" : ""}${esc(s.body)}</div>` :
+          `${s.channel === "email" ? `<input style="margin-top:6px" id="sub_${q.id}_${s.n}" value="${esc(s.subject)}" placeholder="Subject">` : ""}<textarea id="body_${q.id}_${s.n}" rows="${Math.min(10, 3 + Math.ceil(s.body.length / 110))}" style="margin-top:6px">${esc(s.body)}</textarea>`}
+        <div class="row small" style="margin-top:6px">${s.approved_by ? `<span class="faint">Approved by ${esc(s.approved_by)} ${ago(s.approved_at)}</span>` : ""}${s.sent_at ? `<span class="faint">· sent ${ago(s.sent_at)}</span>` : ""}
+          ${s.reply ? `<span>${P("ok", "Reply")} ${esc(s.reply.summary)}</span>` : ""}
+          <span class="grow"></span>
+          ${s.status === "draft" && can("approve") ? `<button class="btn sm ok" data-act="approvestep" data-id="${q.id}" data-n="${s.n}">Approve</button>` : ""}
+          ${s.status === "approved" && can("write") ? `<button class="btn sm primary" data-act="sentstep" data-id="${q.id}" data-n="${s.n}">Mark sent</button>` : ""}
+          ${s.status === "sent" && !s.reply ? `<button class="btn sm" data-act="replystep" data-id="${q.id}" data-n="${s.n}">Log reply</button>` : ""}
+          <button class="btn sm" data-act="copy" data-id="${q.id}" data-n="${s.n}">Copy</button></div>`).join("")}
+    </div>`).join("") : emptyCard("No outreach yet", "Open an account, verify a decision maker, then click “Draft outreach”."));
+};
+
+// ---------- Module 9: content
+PAGES.content = async () => {
+  const [items, types, accounts] = await Promise.all([records("content", { limit: 300 }), api("/api/content/types"), records("account", { limit: 500 })]);
+  return head("GTM content intelligence", "Content generated from the client's positioning and real research. No invented case studies or numbers.",
+    can("write") ? `<button class="btn primary" data-act="gencontent">+ Generate content</button>` : "") +
+    (items.length ? items.map((c) => `<div class="card"><div class="row between"><div><h2 style="margin:0">${esc(c.title)}</h2><div class="small muted">${esc(c.type_label)} ${c.persona ? "· " + esc(c.persona) : ""} ${c.industry ? "· " + esc(c.industry) : ""} · ${esc(c.generated_by)} · ${ago(c.created_at)}</div></div>
+        <div class="row">${P(c.status === "approved" ? "ok" : c.status === "archived" ? "" : "warn", c.status)}${c.status !== "approved" && can("approve") ? `<button class="btn sm ok" data-act="approvecontent" data-id="${c.id}">Approve</button>` : ""}<button class="btn sm" data-act="archivecontent" data-id="${c.id}">Archive</button></div></div>
+      <div class="msg" style="margin-top:10px">${esc(c.body)}</div>
+      ${(c.sources || []).length ? `<div class="small" style="margin-top:8px"><b>Sources:</b> ${c.sources.map((u) => ext(u, (u.split("/")[2] || u))).join(" · ")}</div>` : ""}</div>`).join("")
+      : emptyCard("No content yet", "Generate LinkedIn posts, emails, landing pages, sales briefs and campaign concepts from your research."));
+};
+S.contentTypes = null;
+
+// ---------- Module 10: leads
+PAGES.leads = async () => {
+  const leads = await records("lead", { limit: 2000 });
+  const stages = ["New", "Engaged", "Qualified", "Sales-ready", "Nurture", "Disqualified"];
+  return head("Lead management", "One lead per contact (no duplicates), with full activity history. Moving a lead to Qualified prepares the sales handover automatically.",
+    `<a class="btn" href="/api/export/lead.csv">Export CSV</a>`) +
+    (leads.length ? `<div class="kanban">${stages.map((st) => `<div class="col"><h3>${st} · ${leads.filter((l) => l.status === st).length}</h3>
+      ${leads.filter((l) => l.status === st).map((l) => `<div class="item" data-act="openlead" data-id="${l.id}"><b>${esc(l.contact_name)}</b><div class="small muted">${esc(l.contact_title || "")}</div>
+        <div class="small">${esc(l.account_name)}</div><div class="row small" style="margin-top:4px">${tierPill(l.tier)} <span class="faint">${esc(l.response_status)}</span></div>
+        ${l.follow_up_date ? `<div class="small faint">Follow up ${esc(l.follow_up_date)}</div>` : ""}</div>`).join("")}</div>`).join("")}</div>`
+      : emptyCard("No leads yet", "Leads are created when outreach to a contact is approved, or from a contact's page."));
+};
+
+// ---------- Module 11: handover
+PAGES.handover = async () => {
+  const hs = await records("handover", { limit: 300 });
+  const order = { pending: 0, needs_qualification: 1, accepted: 2, rejected: 3 };
+  hs.sort((a, b) => order[a.status] - order[b.status] || b.created_at - a.created_at);
+  return head("Sales handover", "When a lead becomes sales-qualified, the full card is compiled for the seller to accept, reject or send back.") +
+    (hs.length ? hs.map((h) => {
+      const ov = h.account_overview || {};
+      return `<div class="card"><div class="row between"><div><h2 style="margin:0">${esc(h.contact_name)} · <a href="#/account/${h.account_id}">${esc(h.account_name)}</a></h2>
+        <div class="small muted">${tierPill(ov.tier)} score ${ov.score ?? "—"} · ${esc(ov.sla || "")} · ${bandPill(ov.confidence_band)}</div></div>
+        ${P(h.status === "accepted" ? "ok" : h.status === "rejected" ? "bad" : "warn", h.status.replace("_", " "))}</div>
+      <div class="grid g2" style="margin-top:12px">
+        <div><h3>Buying signals</h3>${(h.signals || []).map((s) => `<div class="small">• ${ext(s.url, s.title)} <span class="faint">${esc(s.publisher)}, ${fmtDate(s.date)} · ${esc(s.confidence || "")}</span></div>`).join("") || '<p class="muted small">None</p>'}
+          <h3 style="margin-top:10px">Opportunity</h3>${h.opportunity ? `<div class="small">${oppPill(h.opportunity.status)} ${esc(h.opportunity.relevant_offer)}: ${esc(h.opportunity.why_it_matters)}<div class="faint">${esc(h.opportunity.rationale)}</div></div>` : '<p class="muted small">None</p>'}
+          <h3 style="margin-top:10px">Contacts</h3>${(h.contacts || []).map((c) => `<div class="small">• <b>${esc(c.name)}</b>, ${esc(c.title)} (${roleLabel(c.role)}) ${c.verified ? P("ok", "verified") : P("warn", "unverified")} ${c.email ? esc(c.email) : ""} ${c.source_url ? ext(c.source_url, "source") : ""}</div>`).join("")}</div>
+        <div><h3>Recommended approach</h3><div class="infer small">${esc(h.recommended_approach)}</div>
+          <h3 style="margin-top:10px">Discovery questions</h3><ol class="small" style="margin:0;padding-left:18px">${(h.discovery_questions || []).map((q) => `<li>${esc(q)}</li>`).join("")}</ol>
+          ${(h.risks || []).length ? `<h3 style="margin-top:10px">Risks</h3><div class="small">${h.risks.map(esc).join(" · ")}</div>` : ""}
+          ${(h.unverified_items || []).length ? `<h3 style="margin-top:10px">Still unverified</h3><div class="small" style="color:var(--warn)">${h.unverified_items.map(esc).join(" · ")}</div>` : ""}</div></div>
+      <details style="margin-top:10px"><summary>Outreach and engagement history (${(h.outreach_history || []).length + (h.engagement_history || []).length})</summary>
+        <div class="small">${(h.outreach_history || []).map((o) => `<div>• ${esc(o.contact)} step ${o.step} ${esc(o.channel)}: ${esc(o.status)} ${o.reply ? "· reply: " + esc(o.reply) : ""}</div>`).join("")}
+        ${(h.engagement_history || []).map((e) => `<div>• ${fmtDate(e.at)} ${esc(e.type)}: ${esc(e.note)} <span class="faint">(${esc(e.by)})</span></div>`).join("")}</div></details>
+      ${h.decision_note ? `<p class="small" style="margin-top:8px"><b>Sales note:</b> ${esc(h.decision_note)} <span class="faint">(${esc(h.decided_by || "")})</span></p>` : ""}
+      ${can("sales") && h.status !== "accepted" ? `<div class="row" style="margin-top:10px"><button class="btn sm ok" data-act="decide" data-id="${h.id}" data-v="accepted">Accept</button><button class="btn sm" data-act="decide" data-id="${h.id}" data-v="needs_qualification">Request more qualification</button><button class="btn sm bad" data-act="decide" data-id="${h.id}" data-v="rejected">Reject</button></div>` : ""}
+    </div>`;
+    }).join("") : emptyCard("No handovers yet", "Move a lead to “Qualified” on the Leads board to prepare its handover card."));
+};
+
+// ---------- Module 12: governance
+PAGES.governance = async () => {
+  await loadConfig();
+  const g = await api("/api/governance");
+  const tab = S.arg || "members";
+  const gov = S.draft.governance, integ = S.draft.integrations || (S.draft.integrations = { webhooks: [], tech_stack: [] });
+  if (!integ.webhooks) integ.webhooks = [];
+  if (!integ.tech_stack || !integ.tech_stack.length) integ.tech_stack = defaultStack();
+  const tabs = [["members", "Users & roles"], ["ai", "AI, usage & sources"], ["compliance", "Approval & compliance"], ["integrations", "Integrations & tech stack"], ["quality", "Data quality"], ["audit", "Audit log"]];
+  let body = "";
+  if (tab === "members") {
+    body = `<div class="card"><h2>Members of this workspace</h2><table><tr><th>User</th><th>Role</th><th></th></tr>${g.members.map((m) => `<tr><td><b>${esc(m.name)}</b><div class="small muted">${esc(m.email)}</div></td><td>${P("acc", m.role)}</td><td>${can("members") && m.id !== S.me.user.id ? `<button class="btn sm bad" data-act="rmmember" data-id="${m.id}">Remove</button>` : ""}</td></tr>`).join("")}</table>
+      ${can("members") ? `<button class="btn" data-act="addmember" style="margin-top:10px">+ Add user</button>` : ""}</div>
+      <div class="card"><h2>Role permissions</h2><table>${Object.entries(g.roles).map(([r, ps]) => `<tr><td><b>${r}</b></td><td class="small">${ps.join(", ")}</td></tr>`).join("")}</table>
+      <p class="small muted">Workspaces are fully isolated: every query is scoped to the active client, and a user only sees workspaces they belong to.</p></div>`;
+  } else if (tab === "ai") {
+    body = `<div class="card"><h2>AI model configuration</h2><div class="grid g2">
+      <div class="field"><label>Provider order</label><select data-bind="governance.ai_provider"><option value="auto" ${gov.ai_provider === "auto" ? "selected" : ""}>Auto (Claude first, OpenAI fallback)</option><option value="claude" ${gov.ai_provider === "claude" ? "selected" : ""}>Claude first</option><option value="openai" ${gov.ai_provider === "openai" ? "selected" : ""}>OpenAI first</option></select></div>
+      ${inp("governance.monthly_ai_limit", "Monthly AI call limit (0 = no limit)", gov.monthly_ai_limit, "num")}
+      ${inp("governance.claude_model", "Claude model (blank = " + g.default_models.claude + ")", gov.claude_model)}${inp("governance.openai_model", "OpenAI model (blank = " + g.default_models.openai + ")", gov.openai_model)}</div>
+      <p class="small">Keys on the server: Claude ${g.providers.claude ? P("ok", "configured") : P("bad", "missing")} · OpenAI ${g.providers.openai ? P("ok", "configured") : P("bad", "missing")}. Keys are set as server environment variables, never stored in the database.</p>
+      <p class="small muted">This month: ${g.usage.ai_calls || 0} AI calls, ${g.usage.fetches || 0} source fetches.</p></div>
+      <div class="card"><h2>Source management</h2>${area("governance.blocked_domains", "Blocked domains (never used as evidence), one per line", lines(gov.blocked_domains), 4, "lines")}
+      <p class="small muted">Feeds and search queries are managed per client in Client setup → Signals & research.</p></div>`;
+  } else if (tab === "compliance") {
+    body = `<div class="card"><h2>Workflow approval</h2>${chk("governance.require_approval", "Require human approval before any message can be marked sent", gov.require_approval)}
+      ${inp("governance.retention_days", "Data retention (days) for dismissed signals and activity", gov.retention_days, "num")}
+      ${can("configure") ? `<button class="btn" data-act="retention">Run retention clean-up now</button>` : ""}</div>
+      <div class="card"><h2>Governance rules (always on)</h2><ol class="small">${g.rules.map((r) => `<li style="margin:4px 0">${esc(r)}</li>`).join("")}</ol></div>`;
+  } else if (tab === "integrations") {
+    body = `<div class="card"><div class="row between"><h2>Webhooks (CRM, Zapier, Make, Slack)</h2><button class="btn sm" data-act="addrow" data-path="integrations.webhooks" data-tpl='{"url":"","events":["message.approved","handover.ready"]}'>+ Add webhook</button></div>
+      <p class="small muted">The platform posts JSON to these HTTPS URLs on events: <span class="mono">message.approved</span>, <span class="mono">handover.ready</span>.</p>
+      ${integ.webhooks.map((w, i) => `<div class="grid" style="grid-template-columns:2fr 1fr auto;gap:8px;align-items:end">${inp(`integrations.webhooks.${i}.url`, "HTTPS URL", w.url)}${inp(`integrations.webhooks.${i}.events`, "Events (comma)", (w.events || []).join(", "), "csv")}<div class="field"><button class="btn sm bad" data-act="delrow" data-path="integrations.webhooks" data-i="${i}">×</button></div></div>`).join("") || '<p class="muted small">No webhooks.</p>'}
+      <p class="small muted">Server integrations: SerpApi ${g.env_integrations.serpapi ? "configured" : "not set"} · SMTP ${g.env_integrations.smtp ? "configured" : "not set"}. CSV export is available on Accounts, Decision makers and Leads.</p></div>
+      <div class="card tablewrap"><div class="row between"><h2>Technology stack</h2><button class="btn sm" data-act="addrow" data-path="integrations.tech_stack" data-tpl='{"layer":"","purpose":"","tool":"","owner":"","monthly_cost":0,"notes":""}'>+ Add layer</button></div>
+      <table><tr><th>Layer</th><th>Purpose</th><th>Tool</th><th>Owner</th><th>USD / month</th><th>Notes</th><th></th></tr>${integ.tech_stack.map((r, i) => `<tr>${["layer", "purpose", "tool", "owner", "monthly_cost", "notes"].map((k) => `<td><input data-bind="integrations.tech_stack.${i}.${k}" data-t="${k === "monthly_cost" ? "num" : "text"}" value="${esc(r[k] ?? "")}"></td>`).join("")}<td><button class="btn sm bad" data-act="delrow" data-path="integrations.tech_stack" data-i="${i}">×</button></td></tr>`).join("")}
+      <tr><td colspan="4" class="small muted">Total</td><td class="num"><b>${integ.tech_stack.reduce((a, r) => a + Number(r.monthly_cost || 0), 0)}</b></td><td colspan="2"></td></tr></table></div>`;
+  } else if (tab === "quality") {
+    body = `<div class="card"><h2>Data quality</h2><table>${g.data_quality.map((q) => `<tr><td>${esc(q.check)}</td><td class="num" style="width:120px">${q.ok} / ${q.total}</td><td style="width:200px"><div class="bar"><i style="width:${q.total ? 100 * q.ok / q.total : 0}%;background:${q.total && q.ok / q.total > 0.7 ? "var(--ok)" : "var(--warn)"}"></i></div></td></tr>`).join("")}</table></div>
+      <div class="card"><h2>Recent background jobs</h2><table><tr><th>Job</th><th>Status</th><th>Detail</th><th>Started</th></tr>${g.jobs.map((j) => `<tr><td>${esc(j.type)}</td><td>${P(j.status === "done" ? "ok" : j.status === "error" ? "bad" : "warn", j.status)}</td><td class="small">${esc(j.error || j.progress || "")}</td><td class="small">${ago(j.created_at)}</td></tr>`).join("")}</table></div>`;
+  } else if (tab === "audit") {
+    const a = await api("/api/audit?limit=300");
+    body = `<div class="card tablewrap"><h2>Audit log</h2><table><tr><th>When</th><th>Who</th><th>Action</th><th>Record</th><th>Detail</th></tr>${a.items.map((x) => `<tr><td class="small">${new Date(x.at * 1000).toLocaleString()}</td><td class="small">${esc(x.user_email)}</td><td>${P("line", x.action)}</td><td class="small mono">${esc(x.kind || "")} ${esc(x.record_id || "")}</td><td class="small mono" style="max-width:380px;overflow-wrap:anywhere">${esc(x.detail || "")}</td></tr>`).join("")}</table></div>`;
+  }
+  const saveable = ["ai", "compliance", "integrations"].includes(tab) && can("configure");
+  return head("Governance & technology stack", "Permissions, AI configuration, sources, approvals, integrations, audit and data quality.", saveable ? `<button class="btn primary" data-act="savegov">Save</button>` : "") +
+    `<div class="tabs">${tabs.map(([k, l]) => `<a href="#/governance/${k}" class="${tab === k ? "on" : ""}">${l}</a>`).join("")}</div>` + body;
+};
+function defaultStack() {
+  return [["Public signals", "Find dated business signals", "News search, RSS feeds, regulator registers"], ["Contact data", "Find and verify decision makers", "LinkedIn Sales Navigator, Apollo, ZoomInfo"],
+    ["Enrichment", "Fill in account and contact data", "Clay"], ["Email outreach", "Sequences with approval", "Smartlead"], ["LinkedIn outreach", "Sequences with approval", "HeyReach"],
+    ["AI reasoning", "Research, scoring, drafts, briefs", "Claude, OpenAI"], ["Alerts", "Notify the sales owner", "Gmail or Outlook, webhooks"], ["CRM", "Hold leads and handovers", "Client's own CRM"]]
+    .map(([layer, purpose, tool]) => ({ layer, purpose, tool, owner: "", monthly_cost: 0, notes: "" }));
+}
+
+// ---------- Module 13: planner
+PAGES.planner = async () => {
+  const plans = await records("plan");
+  const p = plans[0];
+  S.cache.plan = p;
+  return head("30-60-90-day GTM plan", "AI-generated from the client's objectives and the live pipeline. Edit statuses as you go.",
+    can("write") ? `<button class="btn primary" data-act="genplan">${p ? "Regenerate plan" : "Generate plan"}</button>` : "") +
+    (p ? `<div class="grid g3">${p.phases.map((ph, pi) => `<div class="card"><h2>${esc(ph.window)}</h2>${ph.goal ? `<p class="small muted">${esc(ph.goal)}</p>` : ""}
+      ${(ph.items || []).map((it, ii) => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row between"><b class="small">${esc(it.activity)}</b>
+        <select style="width:auto;font-size:12px;padding:2px 6px" data-act-change="planstatus" data-p="${pi}" data-i="${ii}">${["Not started", "In progress", "Done", "Blocked"].map((s) => `<option ${it.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+        <div class="small faint">${esc(it.owner || "")}${it.done_when ? " · done when: " + esc(it.done_when) : ""}${it.module ? " · " + esc(it.module) : ""}</div></div>`).join("")}</div>`).join("")}</div>
+      ${(p.kpis || []).length ? `<div class="card" style="margin-top:12px"><h2>KPIs</h2><div class="grid g4">${p.kpis.map((k) => `<div><div class="small muted">${esc(k.name)}</div><b>${esc(k.target)}</b></div>`).join("")}</div></div>` : ""}
+      <p class="small faint" style="margin-top:8px">Generated by ${esc(p.generated_by)} · ${ago(p.generated_at)}</p>`
+      : emptyCard("No plan yet", "Generate a roadmap tailored to this client's objectives and current pipeline."));
+};
+
+// ------------------------------------------------------------ actions
+const ACT = {
+  logout: () => guard(async () => { await post("/api/auth/logout"); S.me = null; root.innerHTML = ""; renderAuth(); }),
+  menu: () => document.getElementById("side").classList.toggle("open"),
+  scan: () => startJob(post("/api/scan"), "Live scan"),
+  customscan: () => { const q = prompt("Search query to scan now (for example: \"company name\" expansion):"); if (q) startJob(post("/api/scan", { query: q }), "Live scan"); },
+  assist: (el) => guard(async () => {
+    const out = document.getElementById("as_out");
+    out.innerHTML = '<div class="row muted"><span class="spin"></span> Reading and structuring…</div>';
+    el.disabled = true;
+    try {
+      const r = await post("/api/setup/assistant", { text: document.getElementById("as_text").value, website: document.getElementById("as_web").value });
+      S.proposal = r.proposal;
+      const c = r.proposal;
+      out.innerHTML = `<div class="card" style="background:var(--panel-2)"><h3>Proposed configuration ${r.read_website ? P("ok", "website read") : ""}</h3>
+        <div class="small"><b>${esc(c.company.name)}</b>: ${esc(c.company.value_prop)}<br>Products: ${c.company.products.map((p) => esc(p.name)).join(", ")}<br>
+        Industries: ${esc(c.icp.industries.join(", "))}<br>Regions: ${esc(c.icp.regions.join(", "))}<br>Personas: ${c.personas.map((p) => esc(p.label || p.role)).join(", ")}<br>
+        Signal queries: ${c.signals.queries.map(esc).join(" · ")}<br>Channel rules: ${c.channels.regions.map((x) => esc(x.region) + (x.email_allowed ? "" : " (no email)")).join(", ")}</div>
+        <details><summary>Full JSON</summary><pre class="mono" style="white-space:pre-wrap">${esc(JSON.stringify(c, null, 2))}</pre></details>
+        <button class="btn primary" data-act="applyproposal" style="margin-top:8px">Apply and save</button></div>`;
+    } catch (e) { out.innerHTML = `<div class="banner">${esc(e.message)}</div>`; }
+    el.disabled = false;
+  }),
+  applyproposal: () => guard(async () => { await api("/api/config", { method: "PUT", body: { config: S.proposal } }); toast("Configuration saved"); S.me = await api("/api/me"); location.hash = "#/setup/company"; render(); }),
+  saveconfig: () => guard(async () => { await api("/api/config", { method: "PUT", body: { config: S.draft } }); toast("Configuration saved"); S.me = await api("/api/me"); render(); }),
+  savescoring: () => guard(async () => { await api("/api/config", { method: "PUT", body: { config: { scoring: S.draft.scoring } } }); toast("Saved. All accounts rescored."); render(); }),
+  savegov: () => guard(async () => { await api("/api/config", { method: "PUT", body: { config: { governance: S.draft.governance, integrations: S.draft.integrations } } }); toast("Saved"); render(); }),
+  addrow: (el) => { const arr = getPath(S.draft, el.dataset.path) || []; arr.push(JSON.parse(el.dataset.tpl)); setPath(S.draft, el.dataset.path, arr); rerenderKeepDraft(); },
+  delrow: (el) => { const arr = getPath(S.draft, el.dataset.path); arr.splice(Number(el.dataset.i), 1); rerenderKeepDraft(); },
+  verifysig: (el) => guard(async () => { const note = prompt("How did you verify it? (for example: read the source, confirmed with a second source)") || ""; await post(`/api/signals/${el.dataset.id}/verify`, { verified: true, note }); toast("Marked verified"); render(); }),
+  conflictsig: (el) => guard(async () => { const note = prompt("What conflicts?") || ""; await post(`/api/signals/${el.dataset.id}/verify`, { verified: false, conflict: true, note }); render(); }),
+  fixcompany: (el) => guard(async () => { const v = prompt("Organisation this signal is about:", el.dataset.v === "Unidentified" ? "" : el.dataset.v); if (v) { await patch(`/api/records/signal/${el.dataset.id}`, { company: v }); toast("Linked to account " + v); render(); } }),
+  sigopp: (el) => guard(async () => { await post(`/api/signals/${el.dataset.id}/opportunity`); toast("Opportunity ready"); location.hash = "#/opportunities"; }),
+  pin: (el) => guard(async () => { await patch(`/api/records/signal/${el.dataset.id}`, { pinned: el.dataset.v === "1" }); render(); }),
+  dismiss: (el) => guard(async () => { await patch(`/api/records/signal/${el.dataset.id}`, { status: "dismissed" }); render(); }),
+  addsignal: () => modal(`<h2>Add a signal from a source URL</h2><p class="small muted">The page is fetched, so the evidence and link are real.</p>
+    <form id="msf" class="stack"><div><label>Source URL</label><input name="url" required placeholder="https://…"></div><div><label>Organisation it is about</label><input name="company"></div>
+    <div class="grid g2"><div><label>Signal type</label><select name="type">${["funding", "leadership", "expansion", "hiring", "technology", "product", "mna", "regulatory", "initiative", "vendor_change"].map((t) => `<option>${t}</option>`).join("")}</select></div>
+    <div><label>Strength</label><select name="strength"><option>Strong</option><option selected>Medium</option><option>Weak</option></select></div></div>
+    <div class="row"><button class="btn primary">Fetch and add</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+    (m) => { m.querySelector("#msf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/signals/manual", Object.fromEntries(new FormData(e.target))); closeModal(); toast("Signal added"); render(); }); }; }),
+  validateconf: (el) => guard(async () => { await post(`/api/accounts/${el.dataset.id}/confidence/validate`, { validated: true }); toast("Validated"); render(); }),
+  newlist: () => guard(async () => { const name = prompt("List or research project name:"); if (name) { await post("/api/lists", { name }); toast("List created"); render(); } }),
+  addaccount: () => guard(async () => {
+    const lists = await records("list");
+    modal(`<h2>Add account</h2><form id="maf" class="stack"><div><label>Company name</label><input name="name" required></div><div><label>Official website</label><input name="website" placeholder="https://"></div>
+      <div><label>Industry (optional)</label><input name="industry"></div><div><label>Add to list</label><select name="list_id"><option value="">None</option>${lists.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join("")}</select></div>
+      <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      (m) => { m.querySelector("#maf").onsubmit = (e) => { e.preventDefault(); guard(async () => { const a = await post("/api/accounts", Object.fromEntries(new FormData(e.target))); closeModal(); location.hash = "#/account/" + a.id; }); }; });
+  }),
+  editaccount: () => {
+    const a = S.cache.account.account, lists = S.cache.account.lists;
+    modal(`<h2>Edit account</h2><form id="mef" class="stack"><div><label>Name</label><input name="name" value="${esc(a.name)}"></div><div><label>Official website</label><input name="website" value="${esc(a.website)}"></div>
+      <div><label>Owner</label><input name="owner" value="${esc(a.owner || "")}"></div>
+      <div><label>Lists</label>${lists.map((l) => `<label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" name="list" value="${l.id}" ${(a.lists || []).includes(l.id) ? "checked" : ""}> ${esc(l.name)}</label>`).join("") || '<span class="small faint">No lists yet</span>'}</div>
+      <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" name="excluded" ${a.excluded ? "checked" : ""}> Exclude from targeting</label>
+      <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      (m) => { m.querySelector("#mef").onsubmit = (e) => { e.preventDefault(); const fd = new FormData(e.target);
+        guard(async () => { await patch(`/api/records/account/${a.id}`, { name: fd.get("name"), website: fd.get("website"), owner: fd.get("owner"), lists: fd.getAll("list"), excluded: !!fd.get("excluded"), excluded_reason: fd.get("excluded") ? "Excluded by " + S.me.user.email : "" }); closeModal(); render(); }); }; });
+  },
+  editeco: () => {
+    const a = S.cache.account.account;
+    modal(`<h2>Account ecosystem</h2><p class="small muted">Who is involved: end company, site, operator, procurement path, incumbent. Mark verified only with a source.</p><form id="meco">${(a.ecosystem || []).map((e, i) => `<div class="grid" style="grid-template-columns:1fr 1fr 1fr 70px;gap:6px;align-items:end">
+      <div class="field"><label>${esc(e.role)}</label><input name="v${i}" value="${esc(e.value)}"></div><div class="field"><label>Source URL</label><input name="s${i}" value="${esc(e.source_url)}"></div><div class="field"><label>&nbsp;</label><span class="small faint">${esc(e.role)}</span></div>
+      <div class="field"><label>Verified</label><input type="checkbox" style="width:auto" name="c${i}" ${e.verified ? "checked" : ""}></div></div>`).join("")}
+      <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      (m) => { m.querySelector("#meco").onsubmit = (ev) => { ev.preventDefault(); const fd = new FormData(ev.target);
+        const eco = a.ecosystem.map((e, i) => ({ role: e.role, value: fd.get("v" + i), source_url: fd.get("s" + i), verified: !!fd.get("c" + i) && String(fd.get("s" + i)).startsWith("http") }));
+        guard(async () => { await patch(`/api/records/account/${a.id}`, { ecosystem: eco }); closeModal(); render(); }); }; });
+  },
+  enrich: (el) => startJob(post(`/api/accounts/${el.dataset.id}/enrich`), "Website research"),
+  rescore: (el) => guard(async () => { await post(`/api/accounts/${el.dataset.id}/rescore`); toast("Rescored"); render(); }),
+  addcontact: (el) => modal(`<h2>Add a decision maker</h2><p class="small muted">A source link is required: company leadership page, licensed database record, press release, or a public professional profile you checked.</p>
+    <form id="mcf" class="stack"><div class="grid g2"><div><label>Full name</label><input name="name" required></div><div><label>Designation</label><input name="title"></div>
+    <div><label>Department</label><input name="department"></div><div><label>Seniority</label><input name="seniority"></div>
+    <div><label>Role in decision</label><select name="role">${["economic_buyer", "decision_owner", "influencer", "approver", "gatekeeper"].map((r) => `<option value="${r}">${roleLabel(r)}</option>`).join("")}</select></div>
+    <div><label>Region (for channel rules)</label><input name="region"></div>
+    <div><label>Business email (public or licensed)</label><input name="email"></div><div><label>Profile URL</label><input name="profile_url"></div></div>
+    <div><label>Source URL</label><input name="source_url" required placeholder="https://"></div><div><label>Lawful basis / consent note</label><input name="lawful_basis"></div>
+    <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+    (m) => { m.querySelector("#mcf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/contacts", Object.assign(Object.fromEntries(new FormData(e.target)), { account_id: el.dataset.id })); closeModal(); render(); }); }; }),
+  verifycontact: (el) => guard(async () => {
+    const v = el.dataset.v === "1";
+    const note = v ? prompt("How was this person verified? (for example: on the company leadership page, checked 18 Nov)") : "Unverified by " + S.me.user.email;
+    if (v && !note) return;
+    await post(`/api/contacts/${el.dataset.id}/verify`, { verified: v, note }); render();
+  }),
+  draftoutreach: (el) => startJob(post("/api/outreach/draft", { contact_id: el.dataset.id }), "Drafting outreach", () => { location.hash = "#/outreach"; }),
+  approvestep: (el) => guard(async () => {
+    const id = el.dataset.id, n = el.dataset.n, sub = document.getElementById(`sub_${id}_${n}`), body = document.getElementById(`body_${id}_${n}`);
+    await post(`/api/outreach/${id}/approve`, { n: Number(n), subject: sub ? sub.value : "", body: body ? body.value : "" }); toast("Approved"); render();
+  }),
+  sentstep: (el) => guard(async () => { await post(`/api/outreach/${el.dataset.id}/sent`, { n: Number(el.dataset.n) }); toast("Logged as sent"); render(); }),
+  replystep: (el) => guard(async () => { const s = prompt("Reply summary:"); if (s) { await post(`/api/outreach/${el.dataset.id}/reply`, { n: Number(el.dataset.n), summary: s }); toast("Reply logged; lead moved to Engaged"); render(); } }),
+  copy: (el) => { const b = document.getElementById(`body_${el.dataset.id}_${el.dataset.n}`); const txt = b ? b.value : el.closest(".card").querySelector(".msg").textContent; navigator.clipboard.writeText(txt).then(() => toast("Copied"), () => toast("Copy failed", true)); },
+  gencontent: (el) => guard(async () => {
+    const [types, accounts] = await Promise.all([api("/api/content/types"), records("account", { limit: 500 })]);
+    modal(`<h2>Generate content</h2><form id="mgf" class="stack"><div><label>Type</label><select name="type">${Object.entries(types).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></div>
+      <div><label>Account (optional)</label><select name="account_id"><option value="">None: industry-level</option>${accounts.map((a) => `<option value="${a.id}" ${el.dataset.acc === a.id ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+      <input type="hidden" name="opportunity_id" value="${esc(el.dataset.opp || "")}">
+      <div class="grid g2"><div><label>Industry</label><input name="industry"></div><div><label>Persona</label><input name="persona" placeholder="e.g. Head of Operations"></div></div>
+      <div><label>Brief</label><textarea name="brief" rows="3" placeholder="Angle, tone, length, call to action"></textarea></div>
+      <div class="row"><button class="btn primary">Generate</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      (m) => { m.querySelector("#mgf").onsubmit = (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target)); closeModal(); startJob(post("/api/content/generate", b), "Generating content", () => { location.hash = "#/content"; render(); }); }; });
+  }),
+  approvecontent: (el) => guard(async () => { await patch(`/api/records/content/${el.dataset.id}`, { status: "approved" }); render(); }),
+  archivecontent: (el) => guard(async () => { await patch(`/api/records/content/${el.dataset.id}`, { status: "archived" }); render(); }),
+  openlead: (el) => guard(async () => {
+    const [l, acts] = await Promise.all([api(`/api/records/lead/${el.dataset.id}`), records("activity", { parent_id: el.dataset.id })]);
+    const stages = ["New", "Engaged", "Qualified", "Sales-ready", "Nurture", "Disqualified"];
+    modal(`<div class="row between"><h2 style="margin:0">${esc(l.contact_name)}</h2>${stagePill(l.status)}</div><div class="small muted">${esc(l.contact_title || "")} · <a href="#/account/${l.account_id}" onclick="closeModal()">${esc(l.account_name)}</a> · ${tierPill(l.tier)} score ${l.icp_score ?? "—"}</div>
+      <div class="grid g2 small" style="margin:12px 0"><div><b>Opportunity source:</b> ${esc(l.opportunity_source || "—")}</div><div><b>Outreach:</b> ${esc(l.outreach_status)} · <b>Response:</b> ${esc(l.response_status)}</div>
+      <div><b>Engagement:</b> ${esc(l.engagement || "—")} ${l.last_engagement_at ? "(" + ago(l.last_engagement_at) + ")" : ""}</div><div><b>Qualification:</b> ${esc(l.qualification)} · <b>Conversion:</b> ${esc(l.conversion_stage)}</div></div>
+      <form id="mlf" class="stack"><div class="grid g3"><div><label>Stage</label><select name="stage">${stages.map((s) => `<option ${l.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+        <div><label>Owner</label><input name="owner" value="${esc(l.owner || "")}"></div><div><label>Follow-up date</label><input type="date" name="follow_up_date" value="${esc(l.follow_up_date || "")}"></div></div>
+        <div><label>Note (logged to history)</label><input name="note" placeholder="e.g. Call booked for Tuesday"></div>
+        <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Close</button></div></form>
+      <h3 style="margin-top:14px">Activity history</h3><div class="small">${acts.sort((a, b) => b.at - a.at).map((a) => `<div style="padding:4px 0;border-bottom:1px solid var(--line)">${new Date(a.at * 1000).toLocaleString()} · ${P("line", a.type)} ${esc(a.note)} <span class="faint">${esc(a.by)}</span></div>`).join("") || "None"}</div>`,
+      (m) => { m.querySelector("#mlf").onsubmit = (e) => { e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
+        guard(async () => {
+          await patch(`/api/records/lead/${l.id}`, { owner: fd.owner, follow_up_date: fd.follow_up_date });
+          if (fd.stage !== l.status) { const r = await post(`/api/leads/${l.id}/stage`, { stage: fd.stage, note: fd.note }); if (r.handover) toast("Qualified: sales handover card prepared"); }
+          else if (fd.note) await post(`/api/leads/${l.id}/activity`, { type: "note", note: fd.note });
+          closeModal(); render();
+        }); }; });
+  }),
+  decide: (el) => guard(async () => { const note = el.dataset.v === "accepted" ? (prompt("Optional note for the record:") || "") : prompt("Reason (required):"); if (note === null || (el.dataset.v !== "accepted" && !note)) return; await post(`/api/handovers/${el.dataset.id}/decide`, { decision: el.dataset.v, note }); toast("Decision recorded"); render(); }),
+  addmember: () => modal(`<h2>Add a user to this workspace</h2><form id="mmf" class="stack"><div><label>Email</label><input name="email" type="email" required></div><div><label>Name</label><input name="name"></div>
+    <div><label>Role</label><select name="role">${["viewer", "sales", "analyst", "admin", "owner"].map((r) => `<option>${r}</option>`).join("")}</select></div>
+    <div><label>Initial password (only for new users; share it privately)</label><input name="password" type="password" autocomplete="new-password" minlength="8"></div>
+    <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+    (m) => { m.querySelector("#mmf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/members", Object.fromEntries(new FormData(e.target))); closeModal(); toast("User added"); render(); }); }; }),
+  rmmember: (el) => guard(async () => { if (confirm("Remove this user from the workspace?")) { await api(`/api/members/${el.dataset.id}`, { method: "DELETE" }); render(); } }),
+  retention: () => guard(async () => { const r = await post("/api/retention/run"); toast(`Retention run: ${r.deleted_signals} old dismissed signals removed`); }),
+  genplan: () => startJob(post("/api/plan/generate"), "Generating plan"),
+};
+const ACT_CHANGE = {
+  oppstatus: (el) => guard(async () => { await patch(`/api/records/opportunity/${el.dataset.id}`, { status: el.value }); render(); }),
+  planstatus: (el) => guard(async () => { const p = S.cache.plan; p.phases[el.dataset.p].items[el.dataset.i].status = el.value; await patch(`/api/records/plan/${p.id}`, { phases: p.phases }); toast("Saved"); }),
+};
+// Re-render the current page without reloading the saved config, so unsaved edits stay.
+function rerenderKeepDraft() { S.keepDraft = true; render(); }
+
+document.addEventListener("click", (e) => {
+  const go = e.target.closest("[data-go]");
+  if (go && !e.target.closest("a,button,input,select")) { location.hash = go.dataset.go; return; }
+  const el = e.target.closest("[data-act]");
+  if (el && ACT[el.dataset.act]) { e.preventDefault(); ACT[el.dataset.act](el, e); }
+});
+document.addEventListener("change", (e) => {
+  const el = e.target.closest("[data-act-change]");
+  if (el && ACT_CHANGE[el.dataset.actChange]) ACT_CHANGE[el.dataset.actChange](el);
+});
+window.closeModal = closeModal;
+boot();

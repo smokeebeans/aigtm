@@ -1,0 +1,7 @@
+aigtm.db*
+.venv/
+__pycache__/
+*.pyc
+.env
+demo-credentials.txt
+server.log

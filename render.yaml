@@ -1,0 +1,33 @@
+# Render Blueprint: New → Blueprint → pick this repo.
+services:
+  - type: web
+    name: aigtm
+    runtime: python
+    plan: starter              # a persistent disk needs a paid plan
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    disk:
+      name: aigtm-data
+      mountPath: /var/data
+      sizeGB: 5
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: AIGTM_DB                 # SQLite on the persistent disk (default)
+        value: /var/data/aigtm.db
+      - key: AIGTM_SECURE_COOKIES
+        value: "1"
+      - key: AIGTM_ALLOW_SIGNUP       # set to 0 once your team has accounts
+        value: "1"
+      # Set these in the Render dashboard (never commit them):
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: DEMO_PASSWORD            # password for demo@aigtm.local (sample workspaces)
+        sync: false
+      # Optional: use Render Postgres instead of SQLite by setting DATABASE_URL
+      # - key: DATABASE_URL
+      #   sync: false

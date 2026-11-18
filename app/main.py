@@ -1,0 +1,710 @@
+"""AIGTM API server (FastAPI). Run: python -m app.main  (or uvicorn app.main:app)."""
+import csv
+import io
+import os
+import re
+import time
+
+from fastapi import Body, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import ai, auth, config as C, db, engagement as E, intelligence as I, jobs, seed, sources
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+app = FastAPI(title="AIGTM", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app.mount("/static", StaticFiles(directory=os.path.join(ROOT, "static")), name="static")
+
+KINDS = {"signal", "opportunity", "account", "contact", "sequence", "content", "lead", "activity", "handover", "plan", "list"}
+EDITABLE = {
+    "signal": {"pinned", "notes", "company"},
+    "opportunity": {"what_happened", "why_it_matters", "business_problem", "relevant_offer", "why_buyer", "business_impact",
+                    "recommended_approach", "rationale", "owner", "notes", "open_questions"},
+    "account": {"name", "website", "facts", "ecosystem", "lists", "excluded", "excluded_reason", "notes", "owner"},
+    "contact": {"name", "title", "department", "seniority", "role", "profile_url", "email", "phone", "region", "lawful_basis",
+                "verification_note", "notes", "opportunity_id"},
+    "lead": {"owner", "follow_up_date", "notes", "engagement"},
+    "content": {"title", "body", "persona", "funnel_stage"},
+    "handover": {"owner"},
+    "plan": {"phases", "kpis"},
+    "list": {"name", "description"},
+}
+OPP_STATUSES = set(I.OPP_STATUSES)
+
+
+@app.on_event("startup")
+def startup():
+    db.init()
+    jobs.mark_stale()
+    seed.ensure_seed()
+    jobs.start_scheduler(run_scheduled)
+
+
+@app.exception_handler(ValueError)
+def value_error(request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+@app.exception_handler(ai.AIUnavailable)
+def ai_error(request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=503)
+
+
+def ctx(request, need_tenant=True):
+    return auth.current(request, need_tenant)
+
+
+def set_cookie(resp, token):
+    resp.set_cookie(auth.COOKIE, token, max_age=auth.SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=auth.secure_cookies())
+
+
+# ------------------------------------------------------------------ pages
+
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(ROOT, "static", "index.html"))
+
+
+@app.get("/healthz")
+def healthz():
+    db.one("SELECT 1 AS ok")
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ auth & workspaces
+
+@app.post("/api/auth/register")
+def register(request: Request, p: dict = Body(...)):
+    if os.environ.get("AIGTM_ALLOW_SIGNUP", "1") != "1":
+        raise HTTPException(403, "Sign-up is closed. Ask a workspace owner to add you.")
+    email, pw = (p.get("email") or "").strip().lower(), p.get("password") or ""
+    if not re.match(r"[^@\s]+@[^@\s]+\.[^@\s]+$", email) or len(pw) < 8:
+        raise HTTPException(400, "Use a valid email and a password of at least 8 characters")
+    if db.one("SELECT id FROM users WHERE email=?", (email,)):
+        raise HTTPException(409, "That email already has an account")
+    uid = auth.create_user(email, p.get("name") or email.split("@")[0], pw)
+    tid = None
+    if p.get("workspace_name"):
+        tid = new_workspace(p["workspace_name"], uid, p.get("website", ""))
+    resp = JSONResponse({"ok": True})
+    set_cookie(resp, auth.start_session(uid, tid))
+    return resp
+
+
+@app.post("/api/auth/login")
+def login(p: dict = Body(...)):
+    u = db.one("SELECT * FROM users WHERE email=?", ((p.get("email") or "").strip().lower(),))
+    if not u or not auth.check_pw(p.get("password") or "", u["pw_hash"]):
+        time.sleep(0.5)
+        raise HTTPException(401, "Wrong email or password")
+    resp = JSONResponse({"ok": True})
+    set_cookie(resp, auth.start_session(u["id"]))
+    return resp
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request):
+    tok = request.cookies.get(auth.COOKIE)
+    if tok:
+        auth.end_session(tok)
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE)
+    return resp
+
+
+@app.get("/api/me")
+def me(request: Request):
+    c = ctx(request, need_tenant=False)
+    out = {"user": c.user, "workspaces": auth.memberships(c.user["id"]), "ai": ai.providers_available(), "tenant": None}
+    if c.tenant:
+        out["tenant"] = {"id": c.tid, "name": c.tenant["name"], "is_sample": c.tenant["is_sample"], "role": c.role,
+                         "perms": sorted(auth.ROLE_PERMS[c.role])}
+    return out
+
+
+def new_workspace(name, owner_id, website=""):
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "workspace"
+    base, i = slug, 1
+    while db.one("SELECT id FROM tenants WHERE slug=?", (slug,)):
+        i += 1
+        slug = "%s-%d" % (base, i)
+    tid = db.create_tenant(name, slug, C.normalise(C.default_config(name, website)))
+    auth.add_member(owner_id, tid, "owner")
+    db.audit(tid, {"id": owner_id}, "workspace_created", None, None, {"name": name})
+    return tid
+
+
+@app.post("/api/workspaces")
+def create_workspace(request: Request, p: dict = Body(...)):
+    c = ctx(request, need_tenant=False)
+    if not (p.get("name") or "").strip():
+        raise HTTPException(400, "Workspace name required")
+    tid = new_workspace(p["name"].strip(), c.user["id"], p.get("website", ""))
+    auth.switch_tenant(c.token, c.user["id"], tid)
+    return {"tenant_id": tid}
+
+
+@app.post("/api/workspaces/switch")
+def switch(request: Request, p: dict = Body(...)):
+    c = ctx(request, need_tenant=False)
+    auth.switch_tenant(c.token, c.user["id"], p.get("tenant_id"))
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Module 1: setup
+
+@app.get("/api/config")
+def get_config(request: Request):
+    c = ctx(request)
+    return {"config": c.tenant["config"], "completeness": C.setup_completeness(c.tenant["config"]), "issues": C.validate(c.tenant["config"]),
+            "signal_types": C.SIGNAL_TYPES, "weight_labels": C.WEIGHT_LABELS, "news_regions": list(sources.NEWS_REGIONS)}
+
+
+@app.put("/api/config")
+def put_config(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("configure")
+    cfg = C.normalise(dict(c.tenant["config"], **(p.get("config") or {})))
+    for k in ("last_scan_at",):
+        if c.tenant["config"]["signals"].get(k):
+            cfg["signals"][k] = c.tenant["config"]["signals"][k]
+    issues = C.validate(cfg)
+    if issues:
+        raise HTTPException(400, " ".join(issues))
+    db.save_tenant_config(c.tid, cfg, name=cfg["company"]["name"] or None)
+    db.audit(c.tid, c.user, "config_saved", None, None, {"sections": list((p.get("config") or {}).keys())})
+    if "scoring" in (p.get("config") or {}) or "icp" in (p.get("config") or {}):
+        I.rescore_all(db.get_tenant(c.tid))
+    return {"ok": True}
+
+
+@app.post("/api/setup/assistant")
+def assistant(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("configure")
+    site_text = ""
+    if p.get("website"):
+        try:
+            url = p["website"] if p["website"].startswith("http") else "https://" + p["website"]
+            site_text = sources.fetch_page(url)["text"]
+        except Exception:
+            site_text = ""
+    proposal = E.setup_assistant(c.tenant, p.get("text", ""), site_text)
+    merged = E.merge_config(c.tenant["config"], proposal)
+    return {"proposal": merged, "read_website": bool(site_text)}
+
+
+# ------------------------------------------------------------------ generic records
+
+def _filter(rows, q):
+    if not q:
+        return rows
+    q = q.lower()
+    return [r for r in rows if q in str(r).lower()]
+
+
+@app.get("/api/records/{kind}")
+def list_records(request: Request, kind: str, account_id: str = None, status: str = None, parent_id: str = None, q: str = None, limit: int = 300):
+    c = ctx(request)
+    if kind not in KINDS:
+        raise HTTPException(404, "Unknown kind")
+    rows = db.find(c.tid, kind, account_id=account_id, status=status, parent_id=parent_id, limit=min(limit, 2000))
+    return {"items": _filter(rows, q)}
+
+
+@app.get("/api/records/{kind}/{rid}")
+def get_record(request: Request, kind: str, rid: str):
+    c = ctx(request)
+    r = db.get(c.tid, rid, kind)
+    if not r:
+        raise HTTPException(404, "Not found")
+    return r
+
+
+@app.patch("/api/records/{kind}/{rid}")
+def patch_record(request: Request, kind: str, rid: str, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("write" if kind != "lead" else "read")
+    if kind == "lead" and not (c.can("write") or c.can("sales")):
+        raise HTTPException(403, "Not allowed")
+    r = db.get(c.tid, rid, kind)
+    if not r:
+        raise HTTPException(404, "Not found")
+    patch = {k: v for k, v in p.items() if k in EDITABLE.get(kind, set())}
+    status = None
+    if kind == "opportunity" and p.get("status") in OPP_STATUSES:
+        status = p["status"]
+    if kind == "content" and p.get("status") in ("draft", "approved", "archived"):
+        c.need("approve") if p["status"] == "approved" else None
+        status = p["status"]
+        if status == "approved":
+            patch["approved_by"] = c.user["email"]
+    if kind == "signal" and p.get("status") in ("new", "reviewed", "dismissed", "promoted"):
+        status = p["status"]
+    out = db.update(c.tid, rid, patch, status=status)
+    if kind == "signal" and "company" in patch:
+        acc = I.link_signal_to_account(db.get_tenant(c.tid), out)
+        if acc:
+            I.refresh_confidence_for_account(db.get_tenant(c.tid), acc["id"])
+            I.score_account(db.get_tenant(c.tid), acc["id"])
+    if kind in ("account", "contact") and patch:
+        aid = rid if kind == "account" else r["account_id"]
+        I.score_account(db.get_tenant(c.tid), aid)
+    db.audit(c.tid, c.user, "edit", kind, rid, {"fields": list(patch) + (["status"] if status else [])})
+    return db.get(c.tid, rid)
+
+
+@app.delete("/api/records/{kind}/{rid}")
+def delete_record(request: Request, kind: str, rid: str):
+    c = ctx(request)
+    c.need("configure")
+    if not db.get(c.tid, rid, kind):
+        raise HTTPException(404, "Not found")
+    db.delete(c.tid, rid)
+    db.audit(c.tid, c.user, "delete", kind, rid)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Modules 2-4: signals, opportunities, confidence
+
+@app.post("/api/scan")
+def scan(request: Request, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("write")
+    return {"job_id": jobs.start(c.tid, "scan", I.run_scan, c.tid, c.user, query_override=(p.get("query") or None))}
+
+
+@app.post("/api/signals/manual")
+def manual_signal(request: Request, p: dict = Body(...)):
+    """Add a signal from a URL the analyst found. The page is fetched so the evidence is real."""
+    c = ctx(request)
+    c.need("write")
+    url = (p.get("url") or "").strip()
+    if not url.startswith("http"):
+        raise HTTPException(400, "Paste the full source URL")
+    page = sources.fetch_page(url)
+    item = {"title": page["title"] or url, "link": page["url"], "summary": page["description"] or page["text"][:500],
+            "published": None, "publisher": sources.domain_of(page["url"]), "publisher_domain": sources.domain_of(page["url"]), "via": "manual"}
+    stored, _ = I.ingest_items(c.tenant, [item], c.user)
+    if not stored:
+        # The analyst asserted relevance: store it as reviewed rather than silently drop it.
+        data = {"company": p.get("company") or "Unidentified", "company_in_source": I._in_text(p.get("company", ""), page["text"]),
+                "type": p.get("type") or "initiative", "type_label": I._type_label(p.get("type") or "initiative"), "title": item["title"],
+                "facts": {"headline": item["title"], "summary": item["summary"], "evidence_quote": item["title"], "publisher": item["publisher"], "published_at": None},
+                "description": item["title"], "source_url": item["link"], "publisher": item["publisher"], "publisher_domain": item["publisher_domain"],
+                "authority": sources.authority_of(item["publisher_domain"]), "published_at": None, "detected_at": time.time(),
+                "inference": {"relevance": 50, "relevance_note": "Added manually by %s" % c.user["email"], "recommended_action": "Qualify", "by": "human"},
+                "strength": p.get("strength") or "Medium", "conflict": False, "extracted_by": "human", "verified_by_human": False, "pinned": False}
+        rec, _ = db.put(c.tid, "signal", data, status="reviewed", dedup_key=I.signal_dedup_key(item))
+        stored = [rec]
+    sig = stored[0]
+    if p.get("company") and sig["company"] != p["company"]:
+        sig = db.update(c.tid, sig["id"], {"company": p["company"]})
+    acc = I.link_signal_to_account(c.tenant, sig)
+    if acc:
+        I.refresh_confidence_for_account(c.tenant, acc["id"])
+        I.score_account(c.tenant, acc["id"])
+    else:
+        I.refresh_confidence_unlinked(c.tenant)
+    db.audit(c.tid, c.user, "manual_signal", "signal", sig["id"], {"url": url})
+    return db.get(c.tid, sig["id"])
+
+
+@app.post("/api/signals/{sid}/verify")
+def verify_signal(request: Request, sid: str, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("write")
+    s = db.get(c.tid, sid, "signal")
+    if not s:
+        raise HTTPException(404, "Not found")
+    patch = {"company_in_source": True} if p.get("verified") else {}
+    db.update(c.tid, sid, dict(patch, **{"verified_by_human": bool(p.get("verified")), "human_conflict": bool(p.get("conflict")),
+                           "verified_by": c.user["email"], "verified_at": time.time(), "verification_note": p.get("note", "")}), status="reviewed")
+    if s.get("account_id"):
+        I.refresh_confidence_for_account(c.tenant, s["account_id"])
+        I.score_account(c.tenant, s["account_id"])
+    else:
+        I.refresh_confidence_unlinked(c.tenant)
+    db.audit(c.tid, c.user, "verify_signal", "signal", sid, p)
+    return db.get(c.tid, sid)
+
+
+@app.post("/api/signals/{sid}/opportunity")
+def signal_to_opp(request: Request, sid: str):
+    c = ctx(request)
+    c.need("write")
+    s = db.get(c.tid, sid, "signal")
+    if not s:
+        raise HTTPException(404, "Not found")
+    if not s.get("account_id"):
+        raise HTTPException(400, "Set the company on this signal first, so it links to an account")
+    ex = db.find_by_dedup(c.tid, "opportunity", sid)
+    rec = ex or I.build_opportunity(c.tenant, s, user=c.user)
+    I.score_account(c.tenant, s["account_id"])
+    db.audit(c.tid, c.user, "build_opportunity", "opportunity", rec["id"] if rec else None)
+    return rec
+
+
+@app.post("/api/accounts/{aid}/confidence/validate")
+def validate_confidence(request: Request, aid: str, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")
+    acc = db.get(c.tid, aid, "account")
+    sc = dict(acc.get("search_confidence") or {}, human_validated=bool(p.get("validated", True)), validated_by=c.user["email"], validated_at=time.time())
+    db.update(c.tid, aid, {"search_confidence": sc})
+    I.score_account(c.tenant, aid)
+    db.audit(c.tid, c.user, "validate_confidence", "account", aid, p)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Modules 5-7: accounts, decision makers, scoring
+
+@app.post("/api/accounts")
+def add_account(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("write")
+    if not (p.get("name") or "").strip():
+        raise HTTPException(400, "Account name required")
+    acc = I.get_or_create_account(c.tenant, p["name"], origin="manual", website=(p.get("website") or "").strip())
+    patch = {}
+    if p.get("website"):
+        patch["website"] = p["website"].strip()
+    if p.get("list_id"):
+        patch["lists"] = list(set((acc.get("lists") or []) + [p["list_id"]]))
+    if p.get("industry"):
+        patch["facts"] = dict(acc.get("facts") or {}, industry=p["industry"])
+        patch["field_sources"] = dict(acc.get("field_sources") or {}, industry="entered by " + c.user["email"])
+    if patch:
+        db.update(c.tid, acc["id"], patch)
+    I.score_account(c.tenant, acc["id"])
+    db.audit(c.tid, c.user, "add_account", "account", acc["id"])
+    return db.get(c.tid, acc["id"])
+
+
+@app.post("/api/accounts/{aid}/enrich")
+def enrich(request: Request, aid: str):
+    c = ctx(request)
+    c.need("write")
+    return {"job_id": jobs.start(c.tid, "enrich", I.enrich_account, c.tid, aid, c.user)}
+
+
+@app.post("/api/accounts/{aid}/rescore")
+def rescore(request: Request, aid: str):
+    c = ctx(request)
+    I.refresh_confidence_for_account(c.tenant, aid)
+    return I.score_account(c.tenant, aid)
+
+
+@app.get("/api/accounts/{aid}/full")
+def account_full(request: Request, aid: str):
+    """The connected view: everything the platform knows about one account, in pipeline order."""
+    c = ctx(request)
+    acc = db.get(c.tid, aid, "account")
+    if not acc:
+        raise HTTPException(404, "Not found")
+    leads = db.find(c.tid, "lead", account_id=aid)
+    return {
+        "account": acc,
+        "signals": db.find(c.tid, "signal", account_id=aid),
+        "opportunities": db.find(c.tid, "opportunity", account_id=aid),
+        "contacts": db.find(c.tid, "contact", account_id=aid),
+        "committee": I.committee_coverage(c.tenant, aid),
+        "sequences": db.find(c.tid, "sequence", account_id=aid),
+        "content": db.find(c.tid, "content", account_id=aid),
+        "leads": leads,
+        "handovers": db.find(c.tid, "handover", account_id=aid),
+        "lists": db.find(c.tid, "list"),
+    }
+
+
+@app.post("/api/lists")
+def add_list(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("write")
+    rec, _ = db.put(c.tid, "list", {"name": p.get("name") or "Untitled list", "description": p.get("description", ""), "created_by": c.user["email"]}, status="active")
+    return rec
+
+
+@app.post("/api/contacts")
+def add_contact(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("write")
+    acc = db.get(c.tid, p.get("account_id") or "", "account")
+    if not acc or not (p.get("name") or "").strip():
+        raise HTTPException(400, "Choose an account and enter a name")
+    if not (p.get("source_url") or "").startswith("http"):
+        raise HTTPException(400, "Every contact needs a source link (company page, licensed database record, or public professional profile)")
+    if re.search(r"(instagram|facebook|tiktok)\.com", p["source_url"]):
+        raise HTTPException(400, "Personal social media accounts are not an allowed source (governance rule)")
+    data = {k: (p.get(k) or "") for k in ("name", "title", "department", "seniority", "profile_url", "email", "phone", "source_url", "region", "lawful_basis", "verification_note")}
+    data.update(role=p.get("role") or I.role_for_title(p.get("title")), source_type=p.get("source_type") or "manual",
+                verified=False, opportunity_id=p.get("opportunity_id"), added_by=c.user["email"])
+    rec, created = db.put(c.tid, "contact", data, account_id=acc["id"], status="found", dedup_key=acc["id"] + ":" + I.norm_company(p["name"]))
+    if not created:
+        raise HTTPException(409, "This contact already exists on the account")
+    I.score_account(c.tenant, acc["id"])
+    db.audit(c.tid, c.user, "add_contact", "contact", rec["id"])
+    return rec
+
+
+@app.post("/api/contacts/{cid}/verify")
+def verify_contact(request: Request, cid: str, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("write")
+    ct = db.get(c.tid, cid, "contact")
+    if not ct:
+        raise HTTPException(404, "Not found")
+    note = p.get("note") or ""
+    if p.get("verified") and not note:
+        raise HTTPException(400, "Say how you verified this contact (for example: checked company leadership page on a date)")
+    db.update(c.tid, cid, {"verified": bool(p.get("verified")), "verification_note": note, "verified_by": c.user["email"], "verified_at": time.time()},
+              status="verified" if p.get("verified") else "found")
+    I.score_account(c.tenant, ct["account_id"])
+    db.audit(c.tid, c.user, "verify_contact", "contact", cid, {"verified": bool(p.get("verified"))})
+    return db.get(c.tid, cid)
+
+
+# ------------------------------------------------------------------ Module 8: outreach
+
+@app.post("/api/outreach/draft")
+def draft(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("write")
+    ct = db.get(c.tid, p.get("contact_id") or "", "contact")
+    if not ct:
+        raise HTTPException(404, "Contact not found")
+    if not ct.get("verified") and not p.get("allow_unverified"):
+        raise HTTPException(400, "Verify this contact before drafting outreach (governance: verified contacts only)")
+    return {"job_id": jobs.start(c.tid, "outreach", E.draft_sequence, c.tid, ct["id"], p.get("opportunity_id"), c.user, kind=p.get("kind") or "sequence")}
+
+
+@app.post("/api/outreach/{seq_id}/approve")
+def approve(request: Request, seq_id: str, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("approve")
+    return E.approve_step(c.tenant, c.user, seq_id, int(p["n"]), {"subject": p.get("subject"), "body": p.get("body")} if p.get("body") else None)
+
+
+@app.post("/api/outreach/{seq_id}/sent")
+def sent(request: Request, seq_id: str, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("write")
+    E.mark_sent(c.tenant, c.user, seq_id, int(p["n"]))
+    return {"ok": True}
+
+
+@app.post("/api/outreach/{seq_id}/reply")
+def reply(request: Request, seq_id: str, p: dict = Body(...)):
+    c = ctx(request)
+    if not (c.can("write") or c.can("sales")):
+        raise HTTPException(403, "Not allowed")
+    E.log_reply(c.tenant, c.user, seq_id, int(p["n"]), p.get("summary") or "Replied")
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Modules 9-11: content, leads, handover
+
+@app.get("/api/content/types")
+def content_types(request: Request):
+    ctx(request)
+    return E.CONTENT_TYPES
+
+
+@app.post("/api/content/generate")
+def content_gen(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("write")
+    return {"job_id": jobs.start(c.tid, "content", E.generate_content, c.tid, p.get("type") or "linkedin_post", p.get("account_id") or None,
+                                 p.get("opportunity_id") or None, p.get("industry", ""), p.get("persona", ""), p.get("brief", ""), c.user)}
+
+
+@app.post("/api/leads")
+def add_lead(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("write")
+    if not db.get(c.tid, p.get("contact_id") or "", "contact"):
+        raise HTTPException(404, "Contact not found")
+    return E.ensure_lead(c.tenant, p["contact_id"], user=c.user)
+
+
+@app.post("/api/leads/{lid}/stage")
+def lead_stage(request: Request, lid: str, p: dict = Body(...)):
+    c = ctx(request)
+    if not (c.can("write") or c.can("sales")):
+        raise HTTPException(403, "Not allowed")
+    if not db.get(c.tid, lid, "lead"):
+        raise HTTPException(404, "Not found")
+    return {"handover": E.set_lead_stage(c.tenant, c.user, lid, p.get("stage"), p.get("note", ""))}
+
+
+@app.post("/api/leads/{lid}/activity")
+def lead_activity(request: Request, lid: str, p: dict = Body(...)):
+    c = ctx(request)
+    if not db.get(c.tid, lid, "lead"):
+        raise HTTPException(404, "Not found")
+    E.log_activity(c.tenant, c.user, lid, p.get("type") or "note", p.get("note") or "")
+    db.update(c.tid, lid, {"last_engagement_at": time.time()} if p.get("type") in ("meeting", "call", "reply", "visit", "download") else {})
+    return {"ok": True}
+
+
+@app.post("/api/leads/{lid}/handover")
+def rebuild_handover(request: Request, lid: str):
+    c = ctx(request)
+    c.need("write")
+    return E.build_handover(c.tid, lid, user=c.user)
+
+
+@app.post("/api/handovers/{hid}/decide")
+def decide(request: Request, hid: str, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("sales")
+    if not db.get(c.tid, hid, "handover"):
+        raise HTTPException(404, "Not found")
+    E.decide_handover(c.tenant, c.user, hid, p.get("decision"), p.get("note", ""))
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Modules 12-13: governance, planner, metrics
+
+@app.post("/api/plan/generate")
+def plan_gen(request: Request):
+    c = ctx(request)
+    c.need("write")
+    return {"job_id": jobs.start(c.tid, "plan", E.generate_plan, c.tid, c.user)}
+
+
+@app.get("/api/metrics")
+def get_metrics(request: Request):
+    c = ctx(request)
+    return E.metrics(c.tenant)
+
+
+@app.get("/api/governance")
+def governance(request: Request):
+    c = ctx(request)
+    members = db.query("SELECT u.id, u.email, u.name, m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=? ORDER BY u.email", (c.tid,))
+    return {"members": members, "roles": auth.ROLE_PERMS and {k: sorted(v) for k, v in auth.ROLE_PERMS.items()},
+            "usage": db.get_usage(c.tid), "providers": ai.providers_available(),
+            "default_models": {"claude": ai.DEFAULT_CLAUDE_MODEL, "openai": ai.DEFAULT_OPENAI_MODEL},
+            "data_quality": E.data_quality(c.tenant), "jobs": jobs.recent(c.tid),
+            "env_integrations": {"serpapi": bool(os.environ.get("SERPAPI_API_KEY")), "smtp": bool(os.environ.get("SMTP_HOST"))},
+            "rules": GOVERNANCE_RULES}
+
+
+GOVERNANCE_RULES = [
+    "AI identifies, summarises and recommends. Humans approve every external message.",
+    "No claim about a prospect unless verified evidence backs it.",
+    "Every signal stores its source link and date.",
+    "Confirm the lawful basis and permitted channel per region before outreach.",
+    "Honour opt-outs immediately.",
+    "Record only the personal data needed for the role and channel.",
+    "Never reference a person's private life, health, family or personal circumstances.",
+    "Keep a log of approvals, sends and replies (Audit log).",
+    "No scraping of personal social media accounts. Company pages, checked public professional information and licensed data only.",
+]
+
+
+@app.get("/api/audit")
+def audit_log(request: Request, limit: int = 200):
+    c = ctx(request)
+    return {"items": db.query("SELECT * FROM audit WHERE tenant_id=? ORDER BY at DESC LIMIT ?", (c.tid, min(limit, 1000)))}
+
+
+@app.post("/api/members")
+def add_member(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("members")
+    email = (p.get("email") or "").strip().lower()
+    role = p.get("role") or "viewer"
+    if role == "owner" and c.role != "owner":
+        raise HTTPException(403, "Only an owner can add owners")
+    u = db.one("SELECT id FROM users WHERE email=?", (email,))
+    if not u:
+        if len(p.get("password") or "") < 8:
+            raise HTTPException(400, "New users need an initial password of at least 8 characters (share it with them privately)")
+        uid = auth.create_user(email, p.get("name") or email.split("@")[0], p["password"])
+    else:
+        uid = u["id"]
+    auth.add_member(uid, c.tid, role)
+    db.audit(c.tid, c.user, "member_added", None, None, {"email": email, "role": role})
+    return {"ok": True}
+
+
+@app.delete("/api/members/{uid}")
+def remove_member(request: Request, uid: str):
+    c = ctx(request)
+    c.need("members")
+    if uid == c.user["id"]:
+        raise HTTPException(400, "You cannot remove yourself")
+    db.execute("DELETE FROM memberships WHERE user_id=? AND tenant_id=?", (uid, c.tid))
+    db.audit(c.tid, c.user, "member_removed", None, uid)
+    return {"ok": True}
+
+
+@app.post("/api/retention/run")
+def retention(request: Request):
+    c = ctx(request)
+    c.need("configure")
+    days = int(c.tenant["config"]["governance"].get("retention_days") or 365)
+    db.purge_older_than(c.tid, ["activity"], time.time() - days * 86400)
+    n = 0
+    for s in db.find(c.tid, "signal", status="dismissed", limit=5000):
+        if s["updated_at"] < time.time() - days * 86400:
+            db.delete(c.tid, s["id"])
+            n += 1
+    db.audit(c.tid, c.user, "retention_run", None, None, {"days": days, "dismissed_signals_deleted": n})
+    return {"ok": True, "deleted_signals": n}
+
+
+@app.get("/api/jobs/{jid}")
+def job(request: Request, jid: str):
+    c = ctx(request)
+    j = jobs.get(c.tid, jid)
+    if not j:
+        raise HTTPException(404, "Not found")
+    return j
+
+
+@app.get("/api/export/{kind}.csv")
+def export(request: Request, kind: str):
+    c = ctx(request)
+    if kind not in ("signal", "opportunity", "account", "contact", "lead"):
+        raise HTTPException(404, "Not exportable")
+    rows = db.find(c.tid, kind, limit=5000)
+    cols = {
+        "signal": ["company", "type_label", "title", "source_url", "publisher", "published_at", "strength", "status"],
+        "opportunity": ["company", "status", "what_happened", "relevant_offer", "rationale"],
+        "account": ["name", "website", "verification", "status"],
+        "contact": ["name", "title", "role", "email", "profile_url", "source_url", "verified", "verification_note"],
+        "lead": ["contact_name", "account_name", "status", "icp_score", "tier", "outreach_status", "response_status", "owner", "follow_up_date"],
+    }[kind]
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(cols + (["score", "tier"] if kind == "account" else []))
+    for r in rows:
+        line = [r.get(k, "") for k in cols]
+        if kind == "account":
+            line += [(r.get("score") or {}).get("total", ""), (r.get("score") or {}).get("tier", "")]
+        w.writerow(line)
+    db.audit(c.tid, c.user, "export", kind, None, {"rows": len(rows)})
+    return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=%s.csv" % kind})
+
+
+# ------------------------------------------------------------------ scheduler
+
+def run_scheduled():
+    now = time.time()
+    for t in db.query("SELECT id FROM tenants"):
+        tenant = db.get_tenant(t["id"])
+        s = tenant["config"]["signals"]
+        every = {"daily": 86400, "weekly": 7 * 86400}.get(s.get("schedule", "off"))
+        if every and now - (s.get("last_scan_at") or 0) >= every:
+            running = db.one("SELECT id FROM jobs WHERE tenant_id=? AND type='scan' AND status='running'", (t["id"],))
+            if not running:
+                jobs.start(t["id"], "scan", I.run_scan, t["id"], None)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("app.main:app", host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "8100")))

@@ -1,0 +1,5 @@
+fastapi==0.115.6
+uvicorn==0.32.1
+anthropic>=0.125.0
+openai>=2.0.0
+psycopg[binary]>=3.2 ; python_version >= "3.10"
