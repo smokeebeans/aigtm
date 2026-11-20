@@ -616,6 +616,9 @@ def score_account(tenant, account_id):
         tier, gate = "High", "Capped at High: search confidence band is not High yet."
     score = {"total": total, "tier": tier, "sla": sla, "breakdown": breakdown, "gate": gate, "scored_at": time.time()}
     db.update(tid, account_id, {"score": score})
+    for lead in db.find(tid, "lead", account_id=account_id):  # keep lead cards and exports in step with the account
+        if lead.get("icp_score") != total or lead.get("tier") != tier:
+            db.update(tid, lead["id"], {"icp_score": total, "tier": tier})
     return score
 
 
