@@ -1,7 +1,7 @@
 /* AIGTM: one connected GTM workflow UI. Plain JS, no build step. */
 "use strict";
 
-const S = { me: null, page: "dashboard", arg: null, draft: null, meta: null, jobs: {}, demoOnly: false, filters: {}, cache: {} };
+const S = { me: null, page: "dashboard", arg: null, draft: null, meta: null, jobs: {}, filters: {}, cache: {} };
 const root = document.getElementById("root");
 
 // Theme: "system" follows the OS; "light" / "dark" are remembered per browser.
@@ -126,7 +126,6 @@ function route() {
 
 async function boot() {
   try { S.me = await api("/api/me"); } catch (e) { S.me = null; }
-  try { S.demoOnly = localStorage.getItem("aigtm_demo") === "1"; } catch (e) { /* storage blocked */ }
   route();
 }
 
@@ -154,7 +153,7 @@ function renderSide() {
   side.innerHTML = `<a class="brand" href="#/dashboard" style="text-decoration:none"><img class="wordmark" src="/static/evolvworks-logo.png" alt="EvolvWorks"><span class="product">AI GTM Platform</span></a>` +
     NAV.map(([g, items]) => `<div class="nav-group">${g}</div><nav class="nav">` + items.map(([k, label, n]) =>
       `<a href="#/${k}" class="${S.page === k || (k === "accounts" && S.page === "account") ? "on" : ""}"><span class="num">${n}</span>${label}</a>`).join("") + "</nav>").join("") +
-    `<div class="nav-group">Account</div><div class="small muted" style="padding:0 8px">${esc(S.me.user.email)}<br>Role: <b>${esc(S.me.tenant.role)}</b></div>
+    `<div class="nav-group">Account</div><div class="small muted" style="padding:0 8px"><b style="color:var(--text)">${esc(S.me.user.name || "")}</b><br>${esc(S.me.user.email)}<br>Role: <b>${esc(S.me.tenant.role)}</b> · <a href="#" data-act="profile">Edit profile</a></div>
      <div style="padding:8px"><button class="btn sm" data-act="logout">Sign out</button></div>`;
 }
 
@@ -165,22 +164,15 @@ function renderTop() {
   top.innerHTML = `
     <button class="btn sm menu-btn" data-act="menu">☰</button>
     <select id="ws" style="width:auto;max-width:280px" title="Client workspace">
-      ${S.me.workspaces.map((w) => `<option value="${w.tenant_id}" ${w.tenant_id === S.me.tenant.id ? "selected" : ""}>${esc(w.name)}${w.is_sample ? " (sample)" : ""}</option>`).join("")}
+      ${S.me.workspaces.map((w) => `<option value="${w.tenant_id}" ${w.tenant_id === S.me.tenant.id ? "selected" : ""}>${esc(w.name)}</option>`).join("")}
       <option value="__new">+ New client workspace…</option>
     </select>
-    <label class="row small" style="margin:0;font-weight:500" title="Show only the signals you pinned for the guided demo">
-      <input type="checkbox" id="demoToggle" style="width:auto" ${S.demoOnly ? "checked" : ""}> Demo set only</label>
     <span class="grow"></span>
     ${jobs.map((j) => `<span class="job"><span class="spin"></span>${esc(j.label)}: ${esc(j.progress || "")}</span>`).join("")}
     ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill warn" title="Add ANTHROPIC_API_KEY or OPENAI_API_KEY">Rule-based mode (no AI key)</span>` : `<span class="pill ok"><span class="live-dot"></span>&nbsp;AI on: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}</span>`}
     <button class="btn sm" data-act="theme" title="${themeTitle()}" aria-label="Toggle dark mode">${themeIcon()}</button>
     ${can("write") ? `<button class="btn primary" data-act="scan" ${jobs.some((j) => j.label === "Live scan") ? "disabled" : ""}>Scan now</button>` : ""}`;
   top.querySelector("#ws").onchange = (e) => switchWs(e.target.value);
-  top.querySelector("#demoToggle").onchange = (e) => {
-    S.demoOnly = e.target.checked;
-    try { localStorage.setItem("aigtm_demo", S.demoOnly ? "1" : "0"); } catch (err) { /* ignore */ }
-    render();
-  };
 }
 
 async function switchWs(id) {
@@ -381,22 +373,22 @@ PAGES.signals = async () => {
   const f = S.filters.signals || (S.filters.signals = { q: "", type: "", conf: "", status: "active" });
   let items = await records("signal", { limit: 800 });
   const all = items.length;
-  if (S.demoOnly) items = items.filter((s) => s.pinned);
-  if (f.status === "active") items = items.filter((s) => s.status !== "dismissed"); else if (f.status) items = items.filter((s) => s.status === f.status);
+  if (f.status === "pinned") items = items.filter((s) => s.pinned && s.status !== "dismissed");
+  if (f.status === "pinned") { /* filtered above */ } else if (f.status === "active") items = items.filter((s) => s.status !== "dismissed"); else if (f.status) items = items.filter((s) => s.status === f.status);
   if (f.type) items = items.filter((s) => s.type === f.type);
   if (f.conf) items = items.filter((s) => (s.confidence || {}).class === f.conf);
   if (f.q) items = items.filter((s) => JSON.stringify(s).toLowerCase().includes(f.q.toLowerCase()));
   items.sort((a, b) => (b.pinned - a.pinned) || ((b.published_at || 0) - (a.published_at || 0)));
   const types = [...new Set((await records("signal", { limit: 800 })).map((s) => s.type + "|" + s.type_label))];
-  return head("Buying signals", `Live, dated public signals with source links. ${all} total${S.demoOnly ? " · showing your pinned demo set" : ""}.`,
+  return head("Buying signals", `Live, dated public signals with source links. ${all} total.`,
     can("write") ? `<button class="btn" data-act="addsignal">+ Add from URL</button><button class="btn" data-act="customscan">Scan a custom query</button>` : "") +
     `<div class="card" style="margin-bottom:12px"><div class="row">
       <input id="f_q" placeholder="Search signals, companies, publishers" value="${esc(f.q)}" style="flex:2;min-width:200px">
       <select id="f_type" style="flex:1;min-width:150px"><option value="">All signal types</option>${types.map((t) => { const [k, l] = t.split("|"); return `<option value="${k}" ${f.type === k ? "selected" : ""}>${esc(l)}</option>`; }).join("")}</select>
       <select id="f_conf" style="flex:1;min-width:150px"><option value="">All confidence</option>${["Verified", "Strongly supported", "Partially verified", "Unverified", "Conflicting evidence"].map((c) => `<option ${f.conf === c ? "selected" : ""}>${c}</option>`).join("")}</select>
-      <select id="f_status" style="flex:1;min-width:130px">${[["active", "Not dismissed"], ["", "All"], ["new", "New"], ["reviewed", "Reviewed"], ["promoted", "Has opportunity"], ["dismissed", "Dismissed"]].map(([v, l]) => `<option value="${v}" ${f.status === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="f_status" style="flex:1;min-width:130px">${[["active", "Not dismissed"], ["pinned", "★ Pinned"], ["", "All"], ["new", "New"], ["reviewed", "Reviewed"], ["promoted", "Has opportunity"], ["dismissed", "Dismissed"]].map(([v, l]) => `<option value="${v}" ${f.status === v ? "selected" : ""}>${l}</option>`).join("")}</select>
     </div></div>` +
-    (items.length ? items.map(signalCard).join("") : emptyCard(S.demoOnly ? "No pinned signals" : "No signals match", S.demoOnly ? "Turn off “Demo set only”, then pin (☆) the signals you want to show." : "Run a live scan or change the filters.", can("write") ? `<button class="btn primary" data-act="scan">Scan now</button>` : ""));
+    (items.length ? items.map(signalCard).join("") : emptyCard("No signals match", f.status === "pinned" ? "Pin (☆) the signals you want to keep at the top." : "Run a live scan or change the filters.", can("write") ? `<button class="btn primary" data-act="scan">Scan now</button>` : ""));
 };
 AFTER.signals = () => {
   const f = S.filters.signals;
@@ -409,7 +401,7 @@ function signalCard(s) {
   const c = s.confidence || {}, inf = s.inference || {}, facts = s.facts || {};
   return `<div class="card signal">
     <div class="row between"><div class="t">${ext(s.source_url, s.title)}</div>
-      <div class="row">${s.pinned ? P("acc", "★ Demo set") : ""}${confPill(c.class)}</div></div>
+      <div class="row">${s.pinned ? P("acc", "★ Pinned") : ""}${confPill(c.class)}</div></div>
     <div class="row small muted" style="margin:4px 0 8px">${esc(s.publisher || s.publisher_domain)} · published ${fmtDate(s.published_at)} · detected ${ago(s.detected_at)} · ${P("line", s.type_label)} ${strengthPill(s.strength)} ${s.status === "dismissed" ? P("", "dismissed") : ""}</div>
     <div class="row small" style="margin-bottom:8px">Company: <b>${s.account_id ? `<a href="#/account/${s.account_id}">${esc(s.company)}</a>` : esc(s.company)}</b>
       ${s.company_in_source ? P("ok", "confirmed in source") : P("warn", "not confirmed")}</div>
@@ -423,7 +415,7 @@ function signalCard(s) {
       <button class="btn sm bad" data-act="conflictsig" data-id="${s.id}">Conflicting</button>
       <button class="btn sm" data-act="fixcompany" data-id="${s.id}" data-v="${esc(s.company)}">Set company</button>
       <button class="btn sm" data-act="sigopp" data-id="${s.id}">→ Opportunity</button>
-      <button class="btn sm" data-act="pin" data-id="${s.id}" data-v="${s.pinned ? 0 : 1}">${s.pinned ? "★ Unpin" : "☆ Pin for demo"}</button>
+      <button class="btn sm" data-act="pin" data-id="${s.id}" data-v="${s.pinned ? 0 : 1}">${s.pinned ? "★ Unpin" : "☆ Pin"}</button>
       <button class="btn sm" data-act="dismiss" data-id="${s.id}">Dismiss</button></div>` : ""}
   </div>`;
 }
@@ -601,6 +593,7 @@ PAGES.outreach = async () => {
         <div class="row small" style="margin-top:6px">${s.approved_by ? `<span class="faint">Approved by ${esc(s.approved_by)} ${ago(s.approved_at)}</span>` : ""}${s.sent_at ? `<span class="faint">· sent ${ago(s.sent_at)}</span>` : ""}
           ${s.reply ? `<span>${P("ok", "Reply")} ${esc(s.reply.summary)}</span>` : ""}
           <span class="grow"></span>
+          ${s.status !== "sent" && can("write") ? `<button class="btn sm" data-act="editstep" data-id="${q.id}" data-n="${s.n}">Save edit</button>` : ""}
           ${s.status === "draft" && can("approve") ? `<button class="btn sm ok" data-act="approvestep" data-id="${q.id}" data-n="${s.n}">Approve</button>` : ""}
           ${s.status === "approved" && can("write") ? `<button class="btn sm primary" data-act="sentstep" data-id="${q.id}" data-n="${s.n}">Mark sent</button>` : ""}
           ${s.status === "sent" && !s.reply ? `<button class="btn sm" data-act="replystep" data-id="${q.id}" data-n="${s.n}">Log reply</button>` : ""}
@@ -826,6 +819,16 @@ const ACT = {
     const id = el.dataset.id, n = el.dataset.n, sub = document.getElementById(`sub_${id}_${n}`), body = document.getElementById(`body_${id}_${n}`);
     await post(`/api/outreach/${id}/approve`, { n: Number(n), subject: sub ? sub.value : "", body: body ? body.value : "" }); toast("Approved"); render();
   }),
+  editstep: (el) => guard(async () => {
+    const id = el.dataset.id, n = el.dataset.n, sub = document.getElementById(`sub_${id}_${n}`), body = document.getElementById(`body_${id}_${n}`);
+    await post(`/api/outreach/${id}/edit`, { n: Number(n), subject: sub ? sub.value : null, body: body.value }); toast("Saved. It needs approval again."); render();
+  }),
+  profile: () => modal(`<h2>Your profile</h2><form id="mpf" class="stack"><div><label>Name</label><input name="name" value="${esc(S.me.user.name || "")}"></div>
+    <div><label>Sign-in email</label><input name="email" type="email" value="${esc(S.me.user.email)}"></div>
+    <div><label>New password (optional)</label><input name="new_password" type="password" autocomplete="new-password" minlength="8"></div>
+    <div><label>Current password (required to save)</label><input name="password" type="password" autocomplete="current-password" required></div>
+    <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+    (m) => { m.querySelector("#mpf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/me", Object.fromEntries(new FormData(e.target))); closeModal(); S.me = await api("/api/me"); toast("Profile saved"); render(); }); }; }),
   sentstep: (el) => guard(async () => { await post(`/api/outreach/${el.dataset.id}/sent`, { n: Number(el.dataset.n) }); toast("Logged as sent"); render(); }),
   replystep: (el) => guard(async () => { const s = prompt("Reply summary:"); if (s) { await post(`/api/outreach/${el.dataset.id}/reply`, { n: Number(el.dataset.n), summary: s }); toast("Reply logged; lead moved to Engaged"); render(); } }),
   copy: (el) => { const b = document.getElementById(`body_${el.dataset.id}_${el.dataset.n}`); const txt = b ? b.value : el.closest(".card").querySelector(".msg").textContent; navigator.clipboard.writeText(txt).then(() => toast("Copied"), () => toast("Copy failed", true)); },

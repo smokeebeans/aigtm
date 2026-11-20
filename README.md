@@ -35,9 +35,9 @@ export ANTHROPIC_API_KEY=...        # optional but recommended; OPENAI_API_KEY a
 .venv/bin/python -m app.main        # http://127.0.0.1:8100
 ```
 
-On first start three sample workspaces are created and scanned live. The demo login is `demo@aigtm.local`; its password is `DEMO_PASSWORD` if set, otherwise it is written to `demo-credentials.txt` (git-ignored).
+On a fresh install one starter workspace is created and scanned live. The first login is `DEMO_EMAIL` (default `demo@aigtm.local`) with password `DEMO_PASSWORD`, or a generated one written to `demo-credentials.txt` (git-ignored). Change the email and password any time under **Edit profile** in the sidebar.
 
-Without an AI key the platform runs in **rule-based mode**: signals are still fetched live with real links, but classification uses keyword rules and company names are marked as guesses. Add a key for demo-quality research, briefs, outreach and handovers.
+Without an AI key the platform runs in **rule-based mode**: signals are still fetched live with real links, but classification uses keyword rules and company names are marked as guesses. Add a key for full-quality research, briefs, outreach and handovers.
 
 ## Deploy on Render
 
@@ -45,11 +45,11 @@ Without an AI key the platform runs in **rule-based mode**: signals are still fe
 2. In the service's Environment tab set `ANTHROPIC_API_KEY` (and optionally `OPENAI_API_KEY`) and `DEMO_PASSWORD`.
 3. Open the service URL and sign in.
 
-## Running a client demo (hybrid mode)
+## Running a live client walkthrough
 
 1. Before the call, switch to the client's workspace and click **Scan now**.
-2. On **Buying signals**, verify the best ones and **☆ Pin for demo**.
-3. During the call, tick **Demo set only** for the guided story, then untick it and click **Scan now** to show fresh live results.
+2. On **Buying signals**, verify the best ones and **☆ Pin** them; the ★ Pinned filter shows them first.
+3. During the call, click **Scan now** to show fresh live results arriving.
 4. Walk one account end to end: signal → opportunity → confidence → account → decision makers → score → outreach (approve) → lead → qualified → handover.
 
 ## Architecture

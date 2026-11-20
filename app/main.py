@@ -25,7 +25,7 @@ EDITABLE = {
                 "verification_note", "notes", "opportunity_id"},
     "lead": {"owner", "follow_up_date", "notes", "engagement"},
     "content": {"title", "body", "persona", "funnel_stage"},
-    "handover": {"owner"},
+    "handover": {"owner", "recommended_approach", "discovery_questions", "risks"},
     "plan": {"phases", "kpis"},
     "list": {"name", "description"},
 }
@@ -144,6 +144,63 @@ def create_workspace(request: Request, p: dict = Body(...)):
     return {"tenant_id": tid}
 
 
+@app.delete("/api/workspaces/{tid}")
+def delete_workspace(request: Request, tid: str, p: dict = Body(default={})):
+    """Permanently delete a workspace and all its data. Owner only; the name must be typed to confirm."""
+    c = ctx(request, need_tenant=False)
+    m = db.one("SELECT role FROM memberships WHERE user_id=? AND tenant_id=?", (c.user["id"], tid))
+    if not m or m["role"] != "owner":
+        raise HTTPException(403, "Only an owner of that workspace can delete it")
+    t = db.get_tenant(tid)
+    if (p.get("confirm_name") or "").strip() != t["name"]:
+        raise HTTPException(400, "Type the workspace name exactly to confirm deletion")
+    for table in ("records", "jobs", "usage", "memberships"):
+        db.execute("DELETE FROM %s WHERE tenant_id=?" % table, (tid,))
+    db.execute("UPDATE sessions SET tenant_id=NULL WHERE tenant_id=?", (tid,))
+    db.execute("DELETE FROM tenants WHERE id=?", (tid,))
+    db.audit(None, c.user, "workspace_deleted", None, tid, {"name": t["name"]})
+    rest = auth.memberships(c.user["id"])
+    if rest:
+        auth.switch_tenant(c.token, c.user["id"], rest[0]["tenant_id"])
+    return {"ok": True}
+
+
+@app.post("/api/workspaces/reset")
+def reset_workspace(request: Request, p: dict = Body(default={})):
+    """Delete all pipeline data in the current workspace, keeping its configuration, users and audit log."""
+    c = ctx(request)
+    if c.role != "owner":
+        raise HTTPException(403, "Only an owner can reset a workspace")
+    if (p.get("confirm_name") or "").strip() != c.tenant["name"]:
+        raise HTTPException(400, "Type the workspace name exactly to confirm")
+    n = db.one("SELECT COUNT(*) AS n FROM records WHERE tenant_id=?", (c.tid,))["n"]
+    db.execute("DELETE FROM records WHERE tenant_id=?", (c.tid,))
+    db.execute("DELETE FROM jobs WHERE tenant_id=?", (c.tid,))
+    db.execute("UPDATE tenants SET is_sample=0 WHERE id=?", (c.tid,))
+    db.audit(c.tid, c.user, "workspace_reset", None, None, {"records_deleted": n})
+    return {"ok": True, "records_deleted": n}
+
+
+@app.post("/api/me")
+def update_me(request: Request, p: dict = Body(...)):
+    """Change your own name or sign-in email. Requires your current password."""
+    c = ctx(request, need_tenant=False)
+    u = db.one("SELECT * FROM users WHERE id=?", (c.user["id"],))
+    if not auth.check_pw(p.get("password") or "", u["pw_hash"]):
+        raise HTTPException(403, "Current password is wrong")
+    email = (p.get("email") or u["email"]).strip().lower()
+    if not re.match(r"[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        raise HTTPException(400, "Enter a valid email")
+    if email != u["email"] and db.one("SELECT id FROM users WHERE email=?", (email,)):
+        raise HTTPException(409, "That email is already used")
+    db.execute("UPDATE users SET email=?, name=? WHERE id=?", (email, (p.get("name") or u["name"]).strip(), u["id"]))
+    if p.get("new_password"):
+        if len(p["new_password"]) < 8:
+            raise HTTPException(400, "New password must be at least 8 characters")
+        db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["new_password"]), u["id"]))
+    return {"ok": True}
+
+
 @app.post("/api/workspaces/switch")
 def switch(request: Request, p: dict = Body(...)):
     c = ctx(request, need_tenant=False)
@@ -231,6 +288,9 @@ def patch_record(request: Request, kind: str, rid: str, p: dict = Body(...)):
     if not r:
         raise HTTPException(404, "Not found")
     patch = {k: v for k, v in p.items() if k in EDITABLE.get(kind, set())}
+    # Text written or edited by a person is labelled as analyst work, not AI output.
+    if kind in ("opportunity", "content", "handover") and set(patch) - {"owner", "notes"}:
+        patch["generated_by"] = "analyst (%s)" % c.user["email"]
     status = None
     if kind == "opportunity" and p.get("status") in OPP_STATUSES:
         status = p["status"]
@@ -298,8 +358,32 @@ def manual_signal(request: Request, p: dict = Body(...)):
         rec, _ = db.put(c.tid, "signal", data, status="reviewed", dedup_key=I.signal_dedup_key(item))
         stored = [rec]
     sig = stored[0]
-    if p.get("company") and sig["company"] != p["company"]:
-        sig = db.update(c.tid, sig["id"], {"company": p["company"]})
+    # The analyst's own reading of the source overrides the automatic classification.
+    over = {"extracted_by": "analyst", "inference": dict(sig.get("inference") or {}, by="analyst (%s)" % c.user["email"])}
+    if p.get("company"):
+        over.update(company=p["company"], company_in_source=I._in_text(p["company"], page["title"] + " " + page["text"]))
+    if p.get("type") in [t["key"] for t in C.SIGNAL_TYPES]:
+        over.update(type=p["type"], type_label=I._type_label(p["type"]))
+    if p.get("strength") in C.STRENGTH_POINTS:
+        over["strength"] = p["strength"]
+    if p.get("published"):
+        try:
+            ts = time.mktime(time.strptime(p["published"][:10], "%Y-%m-%d")) + 43200
+            over["published_at"] = ts
+            over["facts"] = dict(sig.get("facts") or {}, published_at=ts)
+        except ValueError:
+            raise HTTPException(400, "Published date must be YYYY-MM-DD")
+    if p.get("relevance") is not None or p.get("relevance_note") or p.get("recommended_action"):
+        inf = over["inference"]
+        if p.get("relevance") is not None:
+            inf["relevance"] = max(0, min(100, int(p["relevance"])))
+        inf["relevance_note"] = p.get("relevance_note") or inf.get("relevance_note", "")
+        inf["recommended_action"] = p.get("recommended_action") or inf.get("recommended_action", "")
+    if p.get("evidence_quote") and I._in_text(p["evidence_quote"], page["title"] + " " + page["description"] + " " + page["text"]):
+        over["facts"] = dict(over.get("facts") or sig.get("facts") or {}, evidence_quote=p["evidence_quote"])
+    if p.get("description"):
+        over["description"] = p["description"]
+    sig = db.update(c.tid, sig["id"], over, status="reviewed")
     acc = I.link_signal_to_account(c.tenant, sig)
     if acc:
         I.refresh_confidence_for_account(c.tenant, acc["id"])
@@ -483,6 +567,30 @@ def approve(request: Request, seq_id: str, p: dict = Body(...)):
     c = ctx(request)
     c.need("approve")
     return E.approve_step(c.tenant, c.user, seq_id, int(p["n"]), {"subject": p.get("subject"), "body": p.get("body")} if p.get("body") else None)
+
+
+@app.post("/api/outreach/{seq_id}/edit")
+def edit_step(request: Request, seq_id: str, p: dict = Body(...)):
+    """Save changes to a draft message without approving it."""
+    c = ctx(request)
+    c.need("write")
+    seq = E._seq(c.tenant, seq_id)
+    s = E._step(seq, int(p["n"]))
+    if s["status"] == "sent":
+        raise HTTPException(400, "Sent messages cannot be edited")
+    if p.get("subject") is not None:
+        s["subject"] = p["subject"]
+    if p.get("body"):
+        s["body"] = p["body"]
+    s["status"] = "draft"  # an edit always needs fresh approval
+    s["approved_by"] = s["approved_at"] = None
+    s["edited_by"] = c.user["email"]
+    if p.get("angle"):
+        seq["angle"] = p["angle"]
+    db.update(c.tid, seq_id, {"steps": seq["steps"], "angle": seq.get("angle", ""), "generated_by": "analyst (%s)" % c.user["email"]},
+              status="pending_approval")
+    db.audit(c.tid, c.user, "edit_message", "sequence", seq_id, {"step": s["n"]})
+    return {"ok": True}
 
 
 @app.post("/api/outreach/{seq_id}/sent")
