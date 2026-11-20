@@ -375,8 +375,13 @@ def enrich_account(tenant_id, account_id, user=None, progress=None):
     if ai.has_ai():
         if progress:
             progress("Extracting company facts with AI")
-        res, provider = ai.complete_json(tenant, ENRICH_SYSTEM + "\n\n" + ai.client_context(tenant["config"]),
-                                         "Company: %s\nURL: %s\nPage text:\n%s" % (acc["name"], home["url"], home["text"][:12000]))
+        try:
+            res, provider = ai.complete_json(tenant, ENRICH_SYSTEM + "\n\n" + ai.client_context(tenant["config"]),
+                                             "Company: %s\nURL: %s\nPage text:\n%s" % (acc["name"], home["url"], home["text"][:12000]))
+        except (ai.AIUnavailable, ai.AILimitReached) as e:
+            res, provider = {}, None  # keep the facts read straight from the page
+            if progress:
+                progress("AI extraction unavailable (%s); saved page title and description only" % str(e)[:100])
         for k in ("description", "industry", "headquarters", "employee_range", "revenue_range", "business_model",
                   "products_services", "technologies", "recent_developments"):
             v = res.get(k)
