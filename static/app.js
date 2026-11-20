@@ -169,7 +169,7 @@ function renderTop() {
     </select>
     <span class="grow"></span>
     ${jobs.map((j) => `<span class="job"><span class="spin"></span>${esc(j.label)}: ${esc(j.progress || "")}</span>`).join("")}
-    ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill warn" title="Add ANTHROPIC_API_KEY or OPENAI_API_KEY">Rule-based mode (no AI key)</span>` : `<span class="pill ok"><span class="live-dot"></span>&nbsp;AI on: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}</span>`}
+    ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill warn" title="Add ANTHROPIC_API_KEY or OPENAI_API_KEY">Rule-based mode (no AI key)</span>` : `<span class="pill ok" title="AI provider: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}"><span class="live-dot"></span>&nbsp;Agent is Active</span>`}
     <button class="btn sm" data-act="theme" title="${themeTitle()}" aria-label="Toggle dark mode">${themeIcon()}</button>
     ${can("write") ? `<button class="btn primary" data-act="scan" ${jobs.some((j) => j.label === "Live scan") ? "disabled" : ""}>Scan now</button>` : ""}`;
   top.querySelector("#ws").onchange = (e) => switchWs(e.target.value);
