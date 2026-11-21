@@ -850,6 +850,8 @@ def email_handover(request: Request, hid: str, p: dict = Body(...)):
     """Verify a sales handover, release it to the RM and email it with Accept / Hold / Reject buttons."""
     c = ctx(request)
     c.need("approve")
+    if not D.smtp_configured():
+        raise HTTPException(400, "Email sending is not set up yet (SMTP settings on Render).")
     b = D.build_from_handover(c.tenant, hid, c.user, p.get("verification_note"))
     if b["status"] == "draft":
         D.release(c.tenant, c.user, b["id"], p.get("rm_user_id"))
@@ -861,6 +863,8 @@ def email_handover(request: Request, hid: str, p: dict = Body(...)):
 def send_newsletter(request: Request, p: dict = Body(default={})):
     c = ctx(request)
     c.need("approve")
+    if not D.smtp_configured():
+        raise HTTPException(400, "Email sending is not set up yet. Released items are available in the RM inbox.")
     return {"results": D.send_newsletters(c.tenant, c.user, base_url(request), p.get("rm_user_id"))}
 
 

@@ -660,7 +660,7 @@ PAGES.leads = async () => {
 
 // ---------- Module 11: handover
 PAGES.handover = async () => {
-  const hs = await records("handover", { limit: 300 });
+  const [hs, mem] = await Promise.all([records("handover", { limit: 300 }), api("/api/delivery/members")]);
   const order = { pending: 0, needs_qualification: 1, accepted: 2, rejected: 3 };
   hs.sort((a, b) => order[a.status] - order[b.status] || b.created_at - a.created_at);
   return head("Sales handover", "When a lead becomes sales-qualified, the full card is compiled for the seller to accept, reject or send back.") +
@@ -681,7 +681,7 @@ PAGES.handover = async () => {
         <div class="small">${(h.outreach_history || []).map((o) => `<div>• ${esc(o.contact)} step ${o.step} ${esc(o.channel)}: ${esc(o.status)} ${o.reply ? "· reply: " + esc(o.reply) : ""}</div>`).join("")}
         ${(h.engagement_history || []).map((e) => `<div>• ${fmtDate(e.at)} ${esc(e.type)}: ${esc(e.note)} <span class="faint">(${esc(e.by)})</span></div>`).join("")}</div></details>
       ${h.decision_note ? `<p class="small" style="margin-top:8px"><b>Sales note:</b> ${esc(h.decision_note)} <span class="faint">(${esc(h.decided_by || "")})</span></p>` : ""}
-      ${can("approve") && h.status === "pending" ? `<div class="row" style="margin-top:10px"><button class="btn primary" data-act="emailhandover" data-id="${h.id}">✓ Verify &amp; email to RM</button><span class="small faint">The RM gets this card by email with Accept / Hold / Reject buttons; the answer updates this lead.</span></div>` : ""}
+      ${can("approve") && h.status === "pending" ? `<div class="row" style="margin-top:10px">${mem.smtp ? `<button class="btn primary" data-act="emailhandover" data-id="${h.id}">✓ Verify &amp; email to RM</button><span class="small faint">The RM gets this card by email with Accept / Hold / Reject buttons; the answer updates this lead.</span>` : `<button class="btn" disabled title="Email sending is not set up yet">✉ Verify &amp; email to RM · email setup pending</button><span class="small faint">Available once email sending is configured. Sales can still Accept, Request more qualification or Reject below.</span>`}</div>` : ""}
       ${can("sales") && h.status !== "accepted" ? `<div class="row" style="margin-top:10px"><button class="btn sm ok" data-act="decide" data-id="${h.id}" data-v="accepted">Accept</button><button class="btn sm" data-act="decide" data-id="${h.id}" data-v="needs_qualification">Request more qualification</button><button class="btn sm bad" data-act="decide" data-id="${h.id}" data-v="rejected">Reject</button></div>` : ""}
     </div>`;
     }).join("") : emptyCard("No handovers yet", "Move a lead to “Qualified” on the Leads board to prepare its handover card."));
@@ -715,7 +715,7 @@ PAGES.review = async () => {
   const rmOpts = (sel) => `<option value="">Choose RM…</option>` + mem.members.map((m) => `<option value="${m.id}" ${sel === m.id ? "selected" : ""}>${esc(m.name || m.email)} (${esc(m.role)})</option>`).join("");
   return head("Review & release", "Human validation gate: intelligence reaches a relationship manager only after a reviewer checks and releases it.",
     `${can("write") && ready.length ? `<button class="btn" data-act="prepareall">Prepare ${ready.length} brief${ready.length === 1 ? "" : "s"}</button>` : ""}
-     ${can("approve") ? `<button class="btn primary" data-act="sendnews" ${released.length ? "" : "disabled"}>Send newsletter (${released.length})</button>` : ""}`) +
+     ${can("approve") ? (mem.smtp ? `<button class="btn primary" data-act="sendnews" ${released.length ? "" : "disabled"}>Send newsletter (${released.length})</button>` : `<button class="btn" disabled title="Email sending is not set up yet. Released items are in the RM inbox.">✉ Send newsletter · email setup pending</button>`) : ""}`) +
     flowStrip() +
     (mem.smtp ? "" : `<div class="banner info">Email sending is not configured yet (SMTP settings on Render), so released items go to each RM's <a href="#/inbox">RM inbox</a> and the newsletter is prepared as a preview. Add SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and MAIL_FROM to send real emails.</div>`) +
     `<h2 style="margin-top:6px">Awaiting review (${drafts.length})</h2>` +
