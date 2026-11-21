@@ -145,7 +145,9 @@ async function boot() {
 async function loadCountries() {
   try {
     const r = await api("/api/countries");
-    S.countries = r.countries; S.countriesFor = S.me.tenant.id;
+    const first = S.countriesFor !== S.me.tenant.id;
+    S.countries = r.countries; S.countriesFor = S.me.tenant.id; S.countriesAt = Date.now();
+    if (!first && S.country !== null) return;  // periodic refresh: keep the market the user picked
     let saved = null;
     try { saved = localStorage.getItem("aigtm_country_" + S.me.tenant.id); } catch (e) { saved = null; }
     if (S.country === null || saved !== null) S.country = saved !== null ? saved : r.default;
@@ -157,7 +159,7 @@ async function render() {
   if (!root.querySelector(".app")) {
     root.innerHTML = `<div class="app"><aside class="side" id="side"></aside><div class="main"><div class="top" id="top"></div><div class="content" id="page"></div></div></div>`;
   }
-  if (S.country === null || S.countriesFor !== S.me.tenant.id) await loadCountries();
+  if (S.country === null || S.countriesFor !== S.me.tenant.id || Date.now() - (S.countriesAt || 0) > 60000) await loadCountries();
   renderSide(); renderTop();
   const page = document.getElementById("page");
   const name = S.page, fn = PAGES[name] || PAGES.dashboard;
