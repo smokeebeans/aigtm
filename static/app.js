@@ -114,10 +114,23 @@ const NAV = [
   ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3], ["confidence", "Search confidence", 4],
     ["accounts", "Accounts", 5], ["people", "Decision makers", 6], ["scoring", "Scoring", 7], ["outreach", "Outreach", 8], ["content", "Content", 9],
     ["leads", "Leads", 10], ["handover", "Sales handover", 11]]],
+  ["Intelligence delivery", [["review", "Review & release", "✓"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
   ["Operate", [["governance", "Governance & stack", 12], ["planner", "30-60-90 plan", 13]]],
 ];
 
 window.addEventListener("hashchange", route);
+
+// Live updates: pages showing RM responses and stats refresh every 15 seconds while visible,
+// unless you are typing or a dialog is open.
+const LIVE_PAGES = new Set(["dashboard", "inbox", "tracker", "leads", "handover", "review"]);
+setInterval(() => {
+  if (!S.me || !S.me.tenant || document.hidden || !LIVE_PAGES.has(S.page) || document.querySelector(".modal-bg")) return;
+  const a = document.activeElement;
+  if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return;
+  const y = window.scrollY;
+  S.liveRefresh = true;
+  render().then(() => { window.scrollTo(0, y); S.liveRefresh = false; });
+}, 15000);
 function route() {
   const h = (location.hash || "#/dashboard").slice(2).split("/");
   S.page = h[0] || "dashboard"; S.arg = h[1] || null;
@@ -139,13 +152,13 @@ async function render() {
   const page = document.getElementById("page");
   const name = S.page, fn = PAGES[name] || PAGES.dashboard;
   const token = (S.renderToken = (S.renderToken || 0) + 1);  // only the latest render may write the page
-  page.innerHTML = `<div class="muted row"><span class="spin"></span> Loading…</div>`;
+  if (!S.liveRefresh) page.innerHTML = `<div class="muted row"><span class="spin"></span> Loading…</div>`;
   let html;
   try { html = await fn(); } catch (e) { html = `<div class="card empty"><b>Could not load this page</b>${esc(e.message)}</div>`; }
   if (token !== S.renderToken) return;
   page.innerHTML = html;
   if (AFTER[name] && !html.startsWith('<div class="card empty"><b>Could not load')) AFTER[name]();
-  window.scrollTo(0, 0);
+  if (!S.liveRefresh) window.scrollTo(0, 0);
 }
 
 function renderSide() {
@@ -282,8 +295,9 @@ PAGES.setup = async () => {
       <p class="muted">The assistant turns this into a structured GTM configuration you can review before saving. It reads the website too.</p>
       <div class="field"><label>Website (optional)</label><input id="as_web" placeholder="https://client.com" value="${esc(d.company.website)}" ${ro}></div>
       <div class="field"><label>What the client sells, to whom, where, and what a good buying signal looks like</label>
-      <textarea id="as_text" rows="7" placeholder="Example: We provide custody services for foreign funds investing in India. Target hedge funds and family offices in Singapore, the UK and the US with an India allocation. Buyers are COOs and Heads of Operations. Email is not allowed in the EU. We want 20 qualified leads in 90 days." ${ro}></textarea></div>
-      <button class="btn primary" data-act="assist" ${ro}>Generate configuration</button>
+      <textarea id="as_text" rows="9" placeholder="Describe what the client sells, to whom, where, and what a good buying signal looks like." ${ro}>${esc(d.setup_brief || describeClient(d))}</textarea>
+      <div class="hint">${d.setup_brief ? "Saved description." : "Written from the saved configuration. Edit it and click Save description, or Generate configuration to rebuild the setup from it."}</div></div>
+      <div class="row"><button class="btn primary" data-act="assist" ${ro}>Generate configuration</button>${can("configure") ? `<button class="btn" data-act="savebrief">Save description</button>` : ""}</div>
       <div id="as_out" style="margin-top:14px"></div></div>`;
   } else if (tab === "company") {
     body = `<div class="card"><h2>Company</h2><div class="grid g2">
@@ -332,6 +346,23 @@ PAGES.setup = async () => {
     (m.issues.length ? `<div class="banner">${m.issues.map(esc).join(" ")}</div>` : "") +
     `<div class="tabs">${tabs.map(([k, l]) => `<a href="#/setup/${k}" class="${tab === k ? "on" : ""}">${l}</a>`).join("")}</div>` + body;
 };
+// Plain-language summary of a client's saved configuration (pre-fills the setup assistant).
+function describeClient(d) {
+  const c = d.company || {}, icp = d.icp || {}, t = (d.objectives || {}).sales_targets || {};
+  const list = (a) => (a || []).filter(Boolean).join(", ");
+  const parts = [];
+  if (c.name) parts.push(`${c.name}${c.value_prop ? ": " + c.value_prop : "."}`);
+  if ((c.products || []).length) parts.push("We offer " + c.products.map((p) => p.name + (p.description ? " (" + p.description.toLowerCase() + ")" : "")).join("; ") + ".");
+  if ((icp.industries || []).length) parts.push(`We target ${list(icp.industries)}${(icp.regions || []).length ? " in " + list(icp.regions) : ""}.`);
+  if (icp.description) parts.push(icp.description);
+  const buyers = (d.personas || []).flatMap((p) => p.titles || []).slice(0, 8);
+  if (buyers.length) parts.push(`Buyers include ${list(buyers)}.`);
+  if (d.research_instructions) parts.push("A good buying signal: " + d.research_instructions);
+  const noEmail = ((d.channels || {}).regions || []).filter((r) => r.email_allowed === false).map((r) => r.region);
+  if (noEmail.length) parts.push(`Email is not allowed in ${list(noEmail)}; use LinkedIn there.`);
+  if (t.qualified_leads) parts.push(`Target: ${t.qualified_leads} qualified leads${t.meetings ? " and " + t.meetings + " meetings" : ""} in ${t.period || "90 days"}.`);
+  return parts.join(" ");
+}
 function inp(path, label, val, t) { return `<div class="field"><label>${esc(label)}</label><input data-bind="${path}" data-t="${t || "text"}" value="${esc(val == null ? "" : val)}" ${can("configure") ? "" : "disabled"}></div>`; }
 function area(path, label, val, rows, t) { return `<div class="field"><label>${esc(label)}</label><textarea data-bind="${path}" data-t="${t || "text"}" rows="${rows || 3}" ${can("configure") ? "" : "disabled"}>${esc(val || "")}</textarea></div>`; }
 function chk(path, label, val) { return `<div class="field"><label>${esc(label)}</label><input type="checkbox" style="width:auto" data-bind="${path}" data-t="bool" ${val ? "checked" : ""} ${can("configure") ? "" : "disabled"}></div>`; }
@@ -402,7 +433,7 @@ function signalCard(s) {
   return `<div class="card signal">
     <div class="row between"><div class="t">${ext(s.source_url, s.title)}</div>
       <div class="row">${s.pinned ? P("acc", "★ Pinned") : ""}${confPill(c.class)}</div></div>
-    <div class="row small muted" style="margin:4px 0 8px">${esc(s.publisher || s.publisher_domain)} · published ${fmtDate(s.published_at)} · detected ${ago(s.detected_at)} · ${P("line", s.type_label)} ${strengthPill(s.strength)} ${s.status === "dismissed" ? P("", "dismissed") : ""}</div>
+    <div class="row small muted" style="margin:4px 0 8px">${esc(s.publisher || s.publisher_domain)} · published ${fmtDate(s.published_at)} · detected ${ago(s.detected_at)} · ${P("line", s.type_label)} ${s.country ? P("line", "🌐 " + s.country) : ""} ${strengthPill(s.strength)} ${s.status === "dismissed" ? P("", "dismissed") : ""}</div>
     <div class="row small" style="margin-bottom:8px">Company: <b>${s.account_id ? `<a href="#/account/${s.account_id}">${esc(s.company)}</a>` : esc(s.company)}</b>
       ${s.company_in_source ? P("ok", "confirmed in source") : P("warn", "not confirmed")}</div>
     <div class="grid g2">
@@ -500,7 +531,7 @@ PAGES.account = async () => {
   const a = d.account, sc = a.score || {}, facts = a.facts || {}, src = a.field_sources || {}, conf = a.search_confidence || {};
   const factRows = Object.entries(facts).filter(([k, v]) => v && (!Array.isArray(v) || v.length));
   return `<div class="small" style="margin-bottom:6px"><a href="#/accounts">← Accounts</a></div>` +
-    head(esc(a.name), `${a.website ? ext(a.website.startsWith("http") ? a.website : "https://" + a.website, a.website) : '<span class="faint">No website yet</span>'} · ${esc(a.verification || "")} · origin: ${esc(a.origin)}`,
+    head(esc(a.name), `${a.website ? ext(a.website.startsWith("http") ? a.website : "https://" + a.website, a.website) : '<span class="faint">No website yet</span>'} · ${esc(a.verification || "")} · origin: ${esc(a.origin)}${a.country ? " · " + esc(a.country) : ""} · RM: ${a.rm_user_id ? "assigned" : "<a href='#' data-act='editaccount'>assign an RM</a>"}`,
       can("write") ? `<button class="btn" data-act="editaccount">Edit</button><button class="btn" data-act="enrich" data-id="${a.id}">Research website</button><button class="btn" data-act="rescore" data-id="${a.id}">Rescore</button><button class="btn" data-act="gencontent" data-acc="${a.id}">Generate content</button>` : "") +
     `<div class="grid g4" style="margin-bottom:12px">
       <div class="card kpi"><div class="l">GTM priority score</div><div class="v">${sc.total ?? "—"}</div><div>${tierPill(sc.tier)}</div></div>
@@ -623,7 +654,7 @@ PAGES.leads = async () => {
     (leads.length ? `<div class="kanban">${stages.map((st) => `<div class="col"><h3>${st} · ${leads.filter((l) => l.status === st).length}</h3>
       ${leads.filter((l) => l.status === st).map((l) => `<div class="item" data-act="openlead" data-id="${l.id}"><b>${esc(l.contact_name)}</b><div class="small muted">${esc(l.contact_title || "")}</div>
         <div class="small">${esc(l.account_name)}</div><div class="row small" style="margin-top:4px">${tierPill(l.tier)} <span class="faint">${esc(l.response_status)}</span></div>
-        ${l.follow_up_date ? `<div class="small faint">Follow up ${esc(l.follow_up_date)}</div>` : ""}</div>`).join("")}</div>`).join("")}</div>`
+        ${l.rm_response ? `<div class="small" style="margin-top:4px">${P(l.rm_response.action === "actioned" ? "ok" : l.rm_response.action === "rejected" ? "bad" : "warn", "RM: " + l.rm_response.label)} <span class="faint">${ago(l.rm_response.at)}</span></div>` : ""}${l.follow_up_date ? `<div class="small faint">Follow up ${esc(l.follow_up_date)}</div>` : ""}</div>`).join("")}</div>`).join("")}</div>`
       : emptyCard("No leads yet", "Leads are created when outreach to a contact is approved, or from a contact's page."));
 };
 
@@ -650,10 +681,110 @@ PAGES.handover = async () => {
         <div class="small">${(h.outreach_history || []).map((o) => `<div>• ${esc(o.contact)} step ${o.step} ${esc(o.channel)}: ${esc(o.status)} ${o.reply ? "· reply: " + esc(o.reply) : ""}</div>`).join("")}
         ${(h.engagement_history || []).map((e) => `<div>• ${fmtDate(e.at)} ${esc(e.type)}: ${esc(e.note)} <span class="faint">(${esc(e.by)})</span></div>`).join("")}</div></details>
       ${h.decision_note ? `<p class="small" style="margin-top:8px"><b>Sales note:</b> ${esc(h.decision_note)} <span class="faint">(${esc(h.decided_by || "")})</span></p>` : ""}
+      ${can("approve") && h.status === "pending" ? `<div class="row" style="margin-top:10px"><button class="btn primary" data-act="emailhandover" data-id="${h.id}">✓ Verify &amp; email to RM</button><span class="small faint">The RM gets this card by email with Accept / Hold / Reject buttons; the answer updates this lead.</span></div>` : ""}
       ${can("sales") && h.status !== "accepted" ? `<div class="row" style="margin-top:10px"><button class="btn sm ok" data-act="decide" data-id="${h.id}" data-v="accepted">Accept</button><button class="btn sm" data-act="decide" data-id="${h.id}" data-v="needs_qualification">Request more qualification</button><button class="btn sm bad" data-act="decide" data-id="${h.id}" data-v="rejected">Reject</button></div>` : ""}
     </div>`;
     }).join("") : emptyCard("No handovers yet", "Move a lead to “Qualified” on the Leads board to prepare its handover card."));
 };
+
+// ---------- Intelligence delivery: AI discovers → person validates → released to RM → RM responds → tracked
+const BRIEF_STATUS = { draft: ["warn", "Awaiting review"], released: ["acc", "Released to RM"], delivered: ["info", "Emailed"], actioned: ["ok", "Accepted"], parked: ["warn", "On hold"], rejected: ["bad", "Rejected"] };
+const briefPill = (s) => P((BRIEF_STATUS[s] || ["", s])[0], (BRIEF_STATUS[s] || ["", s])[1]);
+function flowStrip() {
+  const steps = ["AI agents discover", "Person validates", "Reviewer releases", "RM inbox / email", "RM: Accept · Hold · Reject", "Back to the tracker"];
+  return `<div class="flow" style="margin-bottom:14px">${steps.map((s, i) => `<div class="step"><div class="l">Step ${i + 1}</div><div style="font-weight:600;font-size:13px">${s}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>`;
+}
+function briefBody(b) {
+  return `<div class="grid g2" style="margin-top:10px">
+    <div class="small"><div class="facts"><div class="tag-fact">What happened</div>${esc(b.what_happened)}</div>
+      <div class="infer" style="margin-top:8px"><div class="tag-inf">Why it matters · suggested next step</div>${esc(b.why_it_matters)}<div style="margin-top:4px"><b>Next:</b> ${esc(b.recommended_action)}</div></div></div>
+    <div class="small"><b>Who to talk to</b>${(b.contacts || []).map((c) => `<div>• <b>${esc(c.name)}</b>, ${esc(c.title)} ${P("ok", "verified")} ${c.profile_url ? ext(c.profile_url, "LinkedIn") : ""}</div>`).join("") || '<div class="faint">No verified contact yet</div>'}
+      ${(b.discovery_questions || []).length ? `<div style="margin-top:8px"><b>First-call questions</b><ol style="margin:2px 0;padding-left:18px">${b.discovery_questions.slice(0, 5).map((q) => `<li>${esc(q)}</li>`).join("")}</ol></div>` : ""}
+      <div style="margin-top:8px"><b>How we know this</b> <span class="muted">${esc(b.how_we_know)}</span></div>
+      ${(b.sources || []).map((s) => `<div>• ${ext(s.url, s.title)} <span class="faint">${esc(s.publisher)}, ${fmtDate(s.date)}</span> ${s.verified ? P("ok", "verified") : P("warn", "not verified")}
+        ${s.verification_note ? `<div class="faint" style="padding-left:10px">${esc(s.verified_by || "")}: ${esc(s.verification_note)}</div>` : ""}</div>`).join("")}</div></div>`;
+}
+const briefHead = (b) => `<div class="row between"><div><div class="small muted">${esc(b.account_name)} · ${tierPill(b.tier)} ${b.score ?? ""} · ${P("line", b.country || "Global")}</div><h2 style="margin:4px 0 0">${esc(b.headline)}</h2></div>${briefPill(b.status)}</div>`;
+
+PAGES.review = async () => {
+  const [briefs, opps, mem] = await Promise.all([records("brief", { limit: 500 }), records("opportunity", { limit: 500 }), api("/api/delivery/members")]);
+  S.cache.members = mem.members;
+  const have = new Set(briefs.map((b) => b.opportunity_id));
+  const ready = opps.filter((o) => !have.has(o.id) && o.status !== "Not relevant" && o.status !== "Watch");
+  const drafts = briefs.filter((b) => b.status === "draft"), released = briefs.filter((b) => b.status === "released" && !b.delivered_at);
+  const rmOpts = (sel) => `<option value="">Choose RM…</option>` + mem.members.map((m) => `<option value="${m.id}" ${sel === m.id ? "selected" : ""}>${esc(m.name || m.email)} (${esc(m.role)})</option>`).join("");
+  return head("Review & release", "Human validation gate: intelligence reaches a relationship manager only after a reviewer checks and releases it.",
+    `${can("write") && ready.length ? `<button class="btn" data-act="prepareall">Prepare ${ready.length} brief${ready.length === 1 ? "" : "s"}</button>` : ""}
+     ${can("approve") ? `<button class="btn primary" data-act="sendnews" ${released.length ? "" : "disabled"}>Send newsletter (${released.length})</button>` : ""}`) +
+    flowStrip() +
+    (mem.smtp ? "" : `<div class="banner info">Email sending is not configured yet (SMTP settings on Render), so released items go to each RM's <a href="#/inbox">RM inbox</a> and the newsletter is prepared as a preview. Add SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and MAIL_FROM to send real emails.</div>`) +
+    `<h2 style="margin-top:6px">Awaiting review (${drafts.length})</h2>` +
+    (drafts.length ? drafts.map((b) => `<div class="card">${briefHead(b)}
+      ${can("approve") ? `<div class="grid g2" style="margin-top:10px">
+        <div class="field"><label>Headline (as the RM will see it)</label><input id="h_${b.id}" value="${esc(b.headline)}"></div>
+        <div class="field"><label>Send to relationship manager</label><select id="rm_${b.id}">${rmOpts(b.rm_user_id)}</select></div></div>
+        <div class="field"><label>Why it matters</label><textarea id="w_${b.id}" rows="2">${esc(b.why_it_matters)}</textarea></div>
+        <div class="field"><label>Suggested next step for the RM</label><textarea id="n_${b.id}" rows="2">${esc(b.recommended_action)}</textarea></div>` : ""}
+      ${briefBody(b)}
+      ${can("approve") ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="releasebrief" data-id="${b.id}">✓ Validate and release to RM</button><span class="small faint">Released items go to the RM's inbox and the next newsletter.</span></div>` : ""}
+    </div>`).join("") : emptyCard("Nothing awaiting review", ready.length ? "Click “Prepare briefs” to turn opportunities into intelligence briefs." : "New opportunities appear here once signals are found and qualified.")) +
+    `<h2 style="margin-top:16px">Released, waiting for the newsletter (${released.length})</h2>` +
+    (released.length ? `<div class="card"><table><tr><th>Intelligence</th><th>RM</th><th>Released by</th><th>When</th></tr>${released.map((b) => `<tr><td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td><td class="small">${esc(b.rm_name || b.rm_email)}</td><td class="small">${esc(b.reviewer)}</td><td class="small">${ago(b.released_at)}</td></tr>`).join("")}</table></div>` : `<p class="muted small">None. Everything released has been sent.</p>`);
+};
+
+PAGES.inbox = async () => {
+  const [briefs, mem] = await Promise.all([records("brief", { limit: 1000 }), api("/api/delivery/members")]);
+  S.cache.rejectReasons = mem.reject_reasons;
+  const f = S.filters.inbox || (S.filters.inbox = { who: can("approve") ? "all" : "me", st: "open" });
+  let items = briefs.filter((b) => b.status !== "draft");
+  if (f.who === "me") items = items.filter((b) => b.rm_user_id === S.me.user.id);
+  if (f.st === "open") items = items.filter((b) => ["released", "delivered"].includes(b.status));
+  else if (f.st) items = items.filter((b) => b.status === f.st);
+  const nl = await records("newsletter", { limit: 5 });
+  return head("RM inbox", "Validated intelligence for relationship managers. Each item needs one response: Accept, Hold, or Reject.",
+    `<select id="fi_who" style="width:auto">${can("approve") ? `<option value="all" ${f.who === "all" ? "selected" : ""}>All RMs</option>` : ""}<option value="me" ${f.who === "me" ? "selected" : ""}>Assigned to me</option></select>
+     <select id="fi_st" style="width:auto">${[["open", "Awaiting response"], ["actioned", "Actioned"], ["parked", "Parked"], ["rejected", "Rejected"], ["", "All"]].map(([v, l]) => `<option value="${v}" ${f.st === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+     ${nl.length ? `<a class="btn" href="/api/newsletters/${nl[0].id}/html" target="_blank" rel="noopener">View latest newsletter ↗</a>` : ""}`) +
+    (items.length ? items.map((b) => `<div class="card">${briefHead(b)}
+      <div class="small faint" style="margin-top:4px">For ${esc(b.rm_name || b.rm_email)} · released by ${esc(b.reviewer)} ${ago(b.released_at)}${b.opened_at ? " · opened " + ago(b.opened_at) : ""}${b.resurfaced ? " · back from parked" : ""}</div>
+      ${briefBody(b)}
+      ${b.response ? `<div class="banner ${b.status === "actioned" ? "info" : ""}" style="margin:10px 0 0">${ACT_LABEL[b.response.action]} by ${esc(b.response.by)} via ${esc(b.response.via)} ${ago(b.response.at)}${b.response.reason_label ? " · " + esc(b.response.reason_label) : ""}${b.response.park_until ? " · until " + fmtDate(b.response.park_until) : ""}${b.response.note ? ": " + esc(b.response.note) : ""}</div>` : ""}
+      ${(b.rm_user_id === S.me.user.id || can("approve")) ? `<div class="row" style="margin-top:12px">
+        <button class="btn ok" data-act="rmrespond" data-id="${b.id}" data-v="actioned">✓ Accept</button>
+        <button class="btn" data-act="rmrespond" data-id="${b.id}" data-v="parked">Hold</button>
+        <button class="btn bad" data-act="rmrespond" data-id="${b.id}" data-v="rejected">Reject</button></div>` : ""}
+    </div>`).join("") : emptyCard("Inbox clear", f.st === "open" ? "No intelligence is waiting for a response." : "Nothing matches this filter."));
+};
+AFTER.inbox = () => {
+  document.getElementById("fi_who").onchange = (e) => { S.filters.inbox.who = e.target.value; render(); };
+  document.getElementById("fi_st").onchange = (e) => { S.filters.inbox.st = e.target.value; render(); };
+};
+const ACT_LABEL = { actioned: "✓ Accepted", parked: "On hold", rejected: "Rejected" };
+
+PAGES.tracker = async () => {
+  const t = await api("/api/tracker");
+  const c = t.counts, sent = c.released + c.delivered + c.actioned + c.parked + c.rejected;
+  const done = c.actioned + c.parked + c.rejected;
+  const f = S.filters.tracker || (S.filters.tracker = { country: "" });
+  const countries = [...new Set(t.items.map((i) => i.country || "Global"))];
+  const items = f.country ? t.items.filter((i) => (i.country || "Global") === f.country) : t.items;
+  return head("Intelligence tracker", "What happened to every piece of intelligence after release: who received it, whether they opened it, and how they responded.",
+    `<select id="ft_c" style="width:auto"><option value="">All countries</option>${countries.map((x) => `<option ${f.country === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`) +
+    flowStrip() +
+    `<div class="grid g5" style="margin-bottom:12px">
+      <div class="card kpi"><div class="l">Awaiting review</div><div class="v">${c.draft}</div></div>
+      <div class="card kpi"><div class="l">Released to RMs</div><div class="v">${sent}</div><div class="small faint">${c.opened} opened</div></div>
+      <div class="card kpi"><div class="l">Accepted</div><div class="v" style="color:var(--ok)">${c.actioned}</div></div>
+      <div class="card kpi"><div class="l">On hold</div><div class="v" style="color:var(--warn)">${c.parked}</div></div>
+      <div class="card kpi"><div class="l">Rejected</div><div class="v" style="color:var(--bad)">${c.rejected}</div><div class="small faint">${Object.entries(t.reject_reasons).map(([k, v]) => esc(k) + ": " + v).join(" · ")}</div></div></div>
+    <div class="card tablewrap" style="margin-bottom:12px"><h2>By relationship manager</h2>${t.rms.length ? `<table><tr><th>RM</th><th class="num">Received</th><th class="num">Opened</th><th class="num">Accepted</th><th class="num">On hold</th><th class="num">Rejected</th><th class="num">Awaiting</th><th class="num">Response rate</th><th class="num">Avg response</th></tr>
+      ${t.rms.map((r) => `<tr><td><b>${esc(r.rm)}</b><div class="small faint">${esc(r.email)}</div></td><td class="num">${r.received}</td><td class="num">${r.opened}</td><td class="num">${r.actioned}</td><td class="num">${r.parked}</td><td class="num">${r.rejected}</td><td class="num">${r.awaiting}</td><td class="num">${r.response_rate}%</td><td class="num">${r.avg_response_hours == null ? "—" : r.avg_response_hours + " h"}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing released yet.</p>'}
+      <p class="small muted" style="margin-top:8px">${sent ? `Overall response rate: <b>${Math.round(100 * done / sent)}%</b> of released intelligence has an RM decision.` : ""}</p></div>
+    <div class="card tablewrap"><h2>Every item</h2>${items.length ? `<table><tr><th>Intelligence</th><th>Country</th><th>RM</th><th>Status</th><th>Journey</th></tr>
+      ${items.map((i) => `<tr><td><a href="#/account/${i.account_id}"><b>${esc(i.account_name)}</b></a><div class="small muted">${esc(i.headline)}</div></td><td>${P("line", i.country || "Global")}</td><td class="small">${esc(i.rm_name || i.rm_email || "—")}</td><td>${briefPill(i.status)}${i.response && i.response.reason_label ? `<div class="small faint">${esc(i.response.reason_label)}</div>` : ""}</td>
+        <td class="small"><details><summary>${(i.history || []).length} events</summary>${(i.history || []).map((h) => `<div>${new Date(h.at * 1000).toLocaleString()} · <b>${esc(h.event)}</b> · ${esc(h.by)}${h.note ? " · " + esc(h.note) : ""}</div>`).join("")}</details></td></tr>`).join("")}</table>` : '<p class="muted">No intelligence prepared yet.</p>'}</div>`;
+};
+AFTER.tracker = () => { document.getElementById("ft_c").onchange = (e) => { S.filters.tracker.country = e.target.value; render(); }; };
 
 // ---------- Module 12: governance
 PAGES.governance = async () => {
@@ -739,7 +870,7 @@ const ACT = {
     el.disabled = true;
     try {
       const r = await post("/api/setup/assistant", { text: document.getElementById("as_text").value, website: document.getElementById("as_web").value });
-      S.proposal = r.proposal;
+      S.proposal = r.proposal; S.proposal.setup_brief = document.getElementById("as_text").value;
       const c = r.proposal;
       out.innerHTML = `<div class="card" style="background:var(--panel-2)"><h3>Proposed configuration ${r.read_website ? P("ok", "website read") : ""}</h3>
         <div class="small"><b>${esc(c.company.name)}</b>: ${esc(c.company.value_prop)}<br>Products: ${c.company.products.map((p) => esc(p.name)).join(", ")}<br>
@@ -777,15 +908,18 @@ const ACT = {
       <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
       (m) => { m.querySelector("#maf").onsubmit = (e) => { e.preventDefault(); guard(async () => { const a = await post("/api/accounts", Object.fromEntries(new FormData(e.target))); closeModal(); location.hash = "#/account/" + a.id; }); }; });
   }),
-  editaccount: () => {
+  editaccount: async () => {
     const a = S.cache.account.account, lists = S.cache.account.lists;
+    const mem = (await api("/api/delivery/members")).members;
     modal(`<h2>Edit account</h2><form id="mef" class="stack"><div><label>Name</label><input name="name" value="${esc(a.name)}"></div><div><label>Official website</label><input name="website" value="${esc(a.website)}"></div>
+      <div class="grid g2"><div><label>Relationship manager (receives this account's intelligence)</label><select name="rm_user_id"><option value="">Not assigned</option>${mem.map((m) => `<option value="${m.id}" ${a.rm_user_id === m.id ? "selected" : ""}>${esc(m.name || m.email)}</option>`).join("")}</select></div>
+        <div><label>Country</label><input name="country" value="${esc(a.country || "")}" placeholder="e.g. Singapore, Ireland, India"></div></div>
       <div><label>Owner</label><input name="owner" value="${esc(a.owner || "")}"></div>
       <div><label>Lists</label>${lists.map((l) => `<label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" name="list" value="${l.id}" ${(a.lists || []).includes(l.id) ? "checked" : ""}> ${esc(l.name)}</label>`).join("") || '<span class="small faint">No lists yet</span>'}</div>
       <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" name="excluded" ${a.excluded ? "checked" : ""}> Exclude from targeting</label>
       <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
       (m) => { m.querySelector("#mef").onsubmit = (e) => { e.preventDefault(); const fd = new FormData(e.target);
-        guard(async () => { await patch(`/api/records/account/${a.id}`, { name: fd.get("name"), website: fd.get("website"), owner: fd.get("owner"), lists: fd.getAll("list"), excluded: !!fd.get("excluded"), excluded_reason: fd.get("excluded") ? "Excluded by " + S.me.user.email : "" }); closeModal(); render(); }); }; });
+        guard(async () => { await patch(`/api/records/account/${a.id}`, { name: fd.get("name"), website: fd.get("website"), owner: fd.get("owner"), rm_user_id: fd.get("rm_user_id"), country: fd.get("country"), lists: fd.getAll("list"), excluded: !!fd.get("excluded"), excluded_reason: fd.get("excluded") ? "Excluded by " + S.me.user.email : "" }); closeModal(); render(); }); }; });
   },
   editeco: () => {
     const a = S.cache.account.account;
@@ -819,6 +953,47 @@ const ACT = {
     const id = el.dataset.id, n = el.dataset.n, sub = document.getElementById(`sub_${id}_${n}`), body = document.getElementById(`body_${id}_${n}`);
     await post(`/api/outreach/${id}/approve`, { n: Number(n), subject: sub ? sub.value : "", body: body ? body.value : "" }); toast("Approved"); render();
   }),
+  emailhandover: (el) => guard(async () => {
+    const mem = (await api("/api/delivery/members")).members;
+    modal(`<h2>Verify and email to the RM</h2><p class="small muted">A person must check the card before it leaves the system. The RM receives it by email${""} with <b>Accept</b>, <b>Hold</b> and <b>Reject</b> buttons, and their answer updates this lead and the tracker.</p>
+      <form id="mhf" class="stack">
+      <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" required> I opened the sources and they support the buying signals</label>
+      <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" required> The contacts are verified and their titles are current</label>
+      <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" required> The recommended approach and questions are accurate</label>
+      <div><label>Verification note (recorded in the audit log)</label><textarea name="verification_note" rows="2" required placeholder="e.g. Checked IIFL Finance articles and Blackstone quotes on 21 Nov"></textarea></div>
+      <div><label>Relationship manager</label><select name="rm_user_id" required>${mem.map((m) => `<option value="${m.id}">${esc(m.name || m.email)} · ${esc(m.email)}</option>`).join("")}</select></div>
+      <div class="row"><button class="btn primary">Verify and send</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      (m) => { m.querySelector("#mhf").onsubmit = (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target));
+        guard(async () => { const r = await post(`/api/handovers/${el.dataset.id}/email`, b); closeModal();
+          const x = r.results[0]; toast(x ? (x.sent ? `Emailed to ${x.rm}` : `Released to ${x.rm}'s RM inbox (${x.error || "email not configured"})`) : "Released");
+          if (x) window.open(`/api/newsletters/${x.newsletter_id}/html`, "_blank", "noopener"); render(); }); }; });
+  }),
+  savebrief: () => guard(async () => { await api("/api/config", { method: "PUT", body: { config: { setup_brief: document.getElementById("as_text").value } } }); toast("Description saved"); render(); }),
+  prepareall: () => guard(async () => { const r = await post("/api/briefs/prepare"); toast(`${r.prepared} brief${r.prepared === 1 ? "" : "s"} ready for review`); render(); }),
+  releasebrief: (el) => guard(async () => {
+    const id = el.dataset.id, rm = document.getElementById("rm_" + id).value;
+    if (!rm) return toast("Choose the relationship manager first", true);
+    await post(`/api/briefs/${id}/release`, { rm_user_id: rm, edits: { headline: document.getElementById("h_" + id).value, why_it_matters: document.getElementById("w_" + id).value, recommended_action: document.getElementById("n_" + id).value } });
+    toast("Validated and released to the RM"); render();
+  }),
+  sendnews: () => guard(async () => {
+    const r = await post("/api/newsletters/send");
+    const msg = r.results.map((x) => `${x.items} item${x.items === 1 ? "" : "s"} for ${x.rm}: ${x.sent ? "emailed" : "prepared (" + (x.error || "email not configured") + ")"}`).join("; ");
+    toast(msg || "Nothing to send"); if (r.results[0]) window.open(`/api/newsletters/${r.results[0].newsletter_id}/html`, "_blank", "noopener");
+    render();
+  }),
+  rmrespond: (el) => {
+    const v = el.dataset.v, id = el.dataset.id;
+    const park = new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10);
+    modal(`<h2>${ACT_LABEL[v]}</h2><form id="mrf" class="stack">
+      ${v === "parked" ? `<div><label>Hold until (remind me on)</label><input type="date" name="park_until" value="${park}" required></div>` : ""}
+      ${v === "rejected" ? `<div><label>Why are you rejecting it?</label><select name="reason" required>${Object.entries(S.cache.rejectReasons || {}).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select>
+        <div class="hint">“Information is incorrect” flags the sources as conflicting and lowers the account's confidence.</div></div>` : ""}
+      <div><label>Note ${v === "rejected" ? "(what was wrong?)" : "(optional)"}</label><textarea name="note" rows="3"></textarea></div>
+      <div class="row"><button class="btn primary">Confirm</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      (m) => { m.querySelector("#mrf").onsubmit = (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target)); b.action = v;
+        guard(async () => { await post(`/api/briefs/${id}/respond`, b); closeModal(); toast(`Recorded: ${ACT_LABEL[v]}. Lead and tracker updated.`); render(); }); }; });
+  },
   editstep: (el) => guard(async () => {
     const id = el.dataset.id, n = el.dataset.n, sub = document.getElementById(`sub_${id}_${n}`), body = document.getElementById(`body_${id}_${n}`);
     await post(`/api/outreach/${id}/edit`, { n: Number(n), subject: sub ? sub.value : null, body: body.value }); toast("Saved. It needs approval again."); render();

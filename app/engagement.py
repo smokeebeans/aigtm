@@ -281,7 +281,8 @@ def decide_handover(tenant, user, hid, decision, note=""):
     stage = {"accepted": "Sales-ready", "rejected": "Disqualified", "needs_qualification": "Engaged"}[decision]
     lead = db.get(tenant["id"], h["lead_id"])
     db.update(tenant["id"], h["lead_id"], {"conversion_stage": "Opportunity" if decision == "accepted" else lead.get("conversion_stage")}, status=stage)
-    log_activity(tenant, user, h["lead_id"], "handover", "Sales %s the handover%s" % (decision.replace("_", " "), (": " + note) if note else ""))
+    said = {"accepted": "accepted the handover", "rejected": "rejected the handover", "needs_qualification": "put the handover on hold"}[decision]
+    log_activity(tenant, user, h["lead_id"], "handover", "Sales %s%s" % (said, (": " + note) if note else ""))
     db.audit(tenant["id"], user, "handover_decision", "handover", hid, {"decision": decision, "note": note})
 
 

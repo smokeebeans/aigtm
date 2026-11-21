@@ -18,7 +18,7 @@ TIMEOUT = 15
 # Region presets for Google News search
 NEWS_REGIONS = {
     "IN": ("en-IN", "IN", "IN:en"), "US": ("en-US", "US", "US:en"), "GB": ("en-GB", "GB", "GB:en"),
-    "SG": ("en-SG", "SG", "SG:en"), "AE": ("en-AE", "AE", "AE:en"), "AU": ("en-AU", "AU", "AU:en"),
+    "SG": ("en-SG", "SG", "SG:en"), "IE": ("en-IE", "IE", "IE:en"), "HK": ("en-HK", "HK", "HK:en"), "AE": ("en-AE", "AE", "AE:en"), "AU": ("en-AU", "AU", "AU:en"),
     "DE": ("de", "DE", "DE:de"), "CH": ("de-CH", "CH", "CH:de"), "GLOBAL": ("en-US", "US", "US:en"),
 }
 

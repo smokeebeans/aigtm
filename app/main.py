@@ -9,19 +9,22 @@ from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ai, auth, config as C, db, engagement as E, intelligence as I, jobs, seed, sources
+from fastapi.responses import HTMLResponse
+
+from . import ai, auth, config as C, db, delivery as D, engagement as E, intelligence as I, jobs, seed, sources
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 app = FastAPI(title="AIGTM", docs_url="/api/docs", openapi_url="/api/openapi.json")
 app.mount("/static", StaticFiles(directory=os.path.join(ROOT, "static")), name="static")
 
-KINDS = {"signal", "opportunity", "account", "contact", "sequence", "content", "lead", "activity", "handover", "plan", "list"}
+KINDS = {"signal", "opportunity", "account", "contact", "sequence", "content", "lead", "activity", "handover", "plan", "list", "brief", "newsletter"}
 EDITABLE = {
-    "signal": {"pinned", "notes", "company"},
+    "signal": {"pinned", "notes", "company", "country"},
+    "brief": {"headline", "what_happened", "why_it_matters", "recommended_action"},
     "opportunity": {"what_happened", "why_it_matters", "business_problem", "relevant_offer", "why_buyer", "business_impact",
                     "recommended_approach", "rationale", "owner", "notes", "open_questions"},
     "account": {"name", "website", "facts", "field_sources", "inference", "ecosystem", "lists", "excluded", "excluded_reason", "notes", "owner",
-                "verification"},
+                "verification", "country", "rm_user_id"},
     "contact": {"name", "title", "department", "seniority", "role", "profile_url", "email", "phone", "region", "lawful_basis",
                 "verification_note", "notes", "opportunity_id"},
     "lead": {"owner", "follow_up_date", "notes", "engagement"},
@@ -384,6 +387,8 @@ def manual_signal(request: Request, p: dict = Body(...)):
         over["facts"] = dict(over.get("facts") or sig.get("facts") or {}, evidence_quote=p["evidence_quote"])
     if p.get("description"):
         over["description"] = p["description"]
+    if p.get("country"):
+        over["country"] = p["country"].strip()
     sig = db.update(c.tid, sig["id"], over, status="reviewed")
     acc = I.link_signal_to_account(c.tenant, sig)
     if acc:
@@ -799,12 +804,157 @@ def export(request: Request, kind: str):
     return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=%s.csv" % kind})
 
 
+# ------------------------------------------------------------------ intelligence delivery loop
+
+def base_url(request):
+    return os.environ.get("AIGTM_BASE_URL") or str(request.base_url).rstrip("/").replace("http://", "https://" if auth.secure_cookies() else "http://")
+
+
+@app.get("/api/delivery/members")
+def delivery_members(request: Request):
+    c = ctx(request)
+    return {"members": db.query("SELECT u.id, u.email, u.name, m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=? ORDER BY u.name",
+                                (c.tid,)), "smtp": D.smtp_configured(), "reject_reasons": D.REJECT_REASONS}
+
+
+@app.post("/api/briefs/prepare")
+def prepare_briefs(request: Request, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("write")
+    if p.get("opportunity_id"):
+        return {"brief": D.build_brief(c.tenant, p["opportunity_id"], c.user)}
+    return {"prepared": D.prepare_all(c.tenant, c.user)}
+
+
+@app.post("/api/briefs/{bid}/release")
+def release_brief(request: Request, bid: str, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")  # the human validation gate: only reviewers release intelligence to RMs
+    return D.release(c.tenant, c.user, bid, p.get("rm_user_id"), p.get("edits"))
+
+
+@app.post("/api/briefs/{bid}/respond")
+def respond_brief(request: Request, bid: str, p: dict = Body(...)):
+    c = ctx(request)
+    b = db.get(c.tid, bid, "brief")
+    if not b:
+        raise HTTPException(404, "Not found")
+    if b.get("rm_user_id") != c.user["id"] and not c.can("approve"):
+        raise HTTPException(403, "Only the assigned RM (or a reviewer) can respond")
+    D.mark_opened(c.tenant, b, "app")
+    return D.respond(c.tenant, db.get(c.tid, bid), p.get("action"), c.user["email"], "app", p.get("reason"), p.get("note", ""), p.get("park_until"))
+
+
+@app.post("/api/handovers/{hid}/email")
+def email_handover(request: Request, hid: str, p: dict = Body(...)):
+    """Verify a sales handover, release it to the RM and email it with Accept / Hold / Reject buttons."""
+    c = ctx(request)
+    c.need("approve")
+    b = D.build_from_handover(c.tenant, hid, c.user, p.get("verification_note"))
+    if b["status"] == "draft":
+        D.release(c.tenant, c.user, b["id"], p.get("rm_user_id"))
+    results = D.send_newsletters(c.tenant, c.user, base_url(request), db.get(c.tid, b["id"], "brief")["rm_user_id"])
+    return {"brief_id": b["id"], "results": results}
+
+
+@app.post("/api/newsletters/send")
+def send_newsletter(request: Request, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")
+    return {"results": D.send_newsletters(c.tenant, c.user, base_url(request), p.get("rm_user_id"))}
+
+
+@app.get("/api/newsletters/{nid}/html")
+def newsletter_html(request: Request, nid: str):
+    c = ctx(request)
+    n = db.get(c.tid, nid, "newsletter")
+    if not n:
+        raise HTTPException(404, "Not found")
+    return HTMLResponse(n["html"])
+
+
+@app.get("/api/tracker")
+def get_tracker(request: Request):
+    c = ctx(request)
+    return D.tracker(c.tenant)
+
+
+# Public, token-based response pages used from the RM's email (no sign-in needed).
+# The button opens a confirmation page; the response is recorded only on submit, so
+# corporate email link-scanners cannot fake a response by "clicking" the link.
+
+PIXEL = bytes.fromhex("47494638396101000100800000ffffff00000021f90401000000002c00000000010001000002024401003b")
+
+
+def _page(title, body):
+    return HTMLResponse(
+        '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<title>%s</title><link rel="icon" href="/static/favicon.png"></head>'
+        '<body style="margin:0;background:#f7f6fb;font:15px/1.5 -apple-system,Segoe UI,Arial,sans-serif;color:#1a1630">'
+        '<div style="max-width:560px;margin:0 auto;padding:28px 16px">'
+        '<div style="height:4px;border-radius:4px;background:linear-gradient(100deg,#a63bd8,#7b3fe0,#4b3fe6,#1b22cc)"></div>'
+        '<img src="/static/evolvworks-logo.png" alt="EvolvWorks" width="170" style="display:block;margin:18px 0">'
+        '<div style="background:#fff;border:1px solid #e6e2f0;border-radius:12px;padding:20px">%s</div></div></body></html>' % (D._e(title), body))
+
+
+@app.get("/r/{token}/o.gif")
+def open_pixel(token: str):
+    tenant, b = D.find_by_token(token)
+    if b:
+        D.mark_opened(tenant, b)
+    return Response(PIXEL, media_type="image/gif", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/r/{token}")
+def respond_page(token: str, a: str = "actioned"):
+    tenant, b = D.find_by_token(token)
+    if not b:
+        return _page("Link not valid", "<h2>This link is not valid</h2><p>It may have been replaced by a newer newsletter.</p>")
+    D.mark_opened(tenant, b, "link")
+    a = a if a in D.ACTIONS else "actioned"
+    cur = ""
+    if b.get("response"):
+        r = b["response"]
+        cur = '<p style="background:#f3f1fa;border-radius:8px;padding:8px 10px;font-size:13px">Current response: <b>%s</b> by %s. Submitting again updates it.</p>' % (D.ACTIONS[r["action"]], D._e(r["by"]))
+    opt = lambda v, t: '<label style="display:block;margin:6px 0"><input type="radio" name="action" value="%s" %s> %s</label>' % (v, "checked" if v == a else "", t)
+    reasons = "".join('<option value="%s">%s</option>' % (k, D._e(v)) for k, v in D.REJECT_REASONS.items())
+    park = time.strftime("%Y-%m-%d", time.localtime(time.time() + 14 * 86400))
+    body = ('<div style="font:600 12px Arial;color:#6236e0;text-transform:uppercase">%s</div><h2 style="margin:6px 0 10px">%s</h2>'
+            '<p style="color:#5f5a75">%s</p>%s'
+            '<form method="post" action="/r/%s">%s%s%s'
+            '<div style="margin:10px 0"><label>Hold until<br><input type="date" name="park_until" value="%s" style="padding:6px;border:1px solid #e6e2f0;border-radius:6px"></label></div>'
+            '<div style="margin:10px 0"><label>If rejecting, why?<br><select name="reason" style="padding:6px;border:1px solid #e6e2f0;border-radius:6px">%s</select></label></div>'
+            '<div style="margin:10px 0"><label>Note (optional)<br><textarea name="note" rows="3" style="width:100%%;padding:8px;border:1px solid #e6e2f0;border-radius:6px"></textarea></label></div>'
+            '<button style="background:linear-gradient(100deg,#a63bd8,#6236e0);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-weight:600;cursor:pointer">Confirm response</button></form>'
+            % (D._e(b.get("account_name")), D._e(b["headline"]), D._e(b.get("why_it_matters")), cur, token,
+               opt("actioned", "&#10003; <b>Accept</b>: I am taking this forward"), opt("parked", "<b>Hold</b>: remind me on the date below"),
+               opt("rejected", "<b>Reject</b>: this is not useful or not correct"), park, reasons))
+    return _page("Respond to intelligence", body)
+
+
+@app.post("/r/{token}")
+async def respond_submit(token: str, request: Request):
+    tenant, b = D.find_by_token(token)
+    if not b:
+        return _page("Link not valid", "<h2>This link is not valid</h2>")
+    form = dict((await request.form()).items())
+    try:
+        D.respond(tenant, b, form.get("action"), b.get("rm_email") or "rm", "email", form.get("reason") if form.get("action") == "rejected" else None,
+                  form.get("note", ""), form.get("park_until"))
+    except ValueError as e:
+        return _page("Could not record", "<h2>Could not record your response</h2><p>%s</p><p><a href='/r/%s'>Try again</a></p>" % (D._e(e), token))
+    label = D.ACTIONS[form.get("action")]
+    return _page("Thank you", "<h2>Recorded: %s</h2><p>Your response is now in the %s workspace and visible to management.</p>"
+                 "<p><a href='/#/inbox' style='color:#6236e0'>Open your RM inbox</a></p>" % (D._e(label), D._e(tenant["name"])))
+
+
 # ------------------------------------------------------------------ scheduler
 
 def run_scheduled():
     now = time.time()
     for t in db.query("SELECT id FROM tenants"):
         tenant = db.get_tenant(t["id"])
+        D.resurface_parked(tenant)  # parked intelligence returns to the RM on its date
         s = tenant["config"]["signals"]
         every = {"daily": 86400, "weekly": 7 * 86400}.get(s.get("schedule", "off"))
         if every and now - (s.get("last_scan_at") or 0) >= every:
