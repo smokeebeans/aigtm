@@ -426,36 +426,67 @@ def merge_config(current, proposal):
 
 # ---------------------------------------------------------------- metrics, data quality, webhooks
 
-def metrics(tenant):
+COUNTRIES = ["Singapore", "India", "United Kingdom", "United States", "UAE", "Ireland"]
+
+
+def country_match(value, country):
+    v, c = (value or "").lower(), (country or "").lower()
+    if not c:
+        return True
+    aliases = {"united kingdom": ("united kingdom", "uk", "london"), "united states": ("united states", "usa", "us"),
+               "uae": ("uae", "united arab emirates", "abu dhabi", "dubai")}
+    return any(v == a or v.startswith(a + " ") or v.startswith(a + "(") or v.startswith(a + ",") for a in aliases.get(c, (c,)))
+
+
+def account_ids_for(tid, country):
+    """Accounts in a market. None means no filter."""
+    if not country:
+        return None
+    return {a["id"] for a in db.find(tid, "account", limit=5000) if country_match(a.get("country"), country)}
+
+
+def in_market(rec, ids):
+    return ids is None or rec.get("account_id") in ids or (rec.get("kind") == "account" and rec.get("id") in ids)
+
+
+def metrics(tenant, country=None):
     tid = tenant["id"]
-    seqs = db.find(tid, "sequence", limit=2000)
+    ids = account_ids_for(tid, country)
+    pick = lambda kind, **kw: [r for r in db.find(tid, kind, limit=5000, **kw) if in_market(r, ids)]
+    seqs = pick("sequence")
     sent = sum(1 for s in seqs for st in s["steps"] if st["status"] == "sent")
     approved = sum(1 for s in seqs for st in s["steps"] if st["status"] in ("approved", "sent"))
     replies = sum(1 for s in seqs for st in s["steps"] if st.get("reply"))
-    accounts = db.find(tid, "account", limit=2000)
+    accounts = pick("account")
     tiers = {"Hot": 0, "High": 0, "Medium": 0, "Nurture": 0, "Unscored": 0}
     for a in accounts:
         tiers[(a.get("score") or {}).get("tier", "Unscored")] = tiers.get((a.get("score") or {}).get("tier", "Unscored"), 0) + 1
-    sigs = db.find(tid, "signal", limit=2000)
-    by_type = {}
+    sigs = pick("signal")
+    by_type, conf = {}, {}
     for s in sigs:
         by_type[s["type_label"]] = by_type.get(s["type_label"], 0) + 1
-    conf = {}
-    for s in sigs:
         k = s.get("confidence", {}).get("class", "Unscored")
         conf[k] = conf.get(k, 0) + 1
-    leads = db.find(tid, "lead", limit=2000)
+    leads = pick("lead")
     lead_stages = {st: sum(1 for l in leads if l["status"] == st) for st in LEAD_STAGES}
+    briefs = pick("brief")
+    rm = {k: sum(1 for b in briefs if b["status"] == k) for k in ("actioned", "parked", "rejected")}
+    released = sum(1 for b in briefs if b["status"] != "draft")
     funnel = [
-        {"stage": "Signals", "n": len(sigs)}, {"stage": "Opportunities", "n": db.count(tid, "opportunity")},
-        {"stage": "Accounts", "n": len(accounts)}, {"stage": "Decision makers", "n": db.count(tid, "contact")},
+        {"stage": "Signals", "n": len(sigs)}, {"stage": "Opportunities", "n": len(pick("opportunity"))},
+        {"stage": "Accounts", "n": len(accounts)}, {"stage": "Decision makers", "n": len(pick("contact"))},
         {"stage": "Messages approved", "n": approved}, {"stage": "Messages sent", "n": sent}, {"stage": "Replies", "n": replies},
         {"stage": "Leads", "n": len(leads)}, {"stage": "Qualified", "n": lead_stages["Qualified"] + lead_stages["Sales-ready"]},
-        {"stage": "Handovers accepted", "n": db.count(tid, "handover", status="accepted")},
+        {"stage": "Released to RMs", "n": released}, {"stage": "RM accepted", "n": rm["actioned"]},
+        {"stage": "Handovers accepted", "n": len(pick("handover", status="accepted"))},
     ]
     targets = tenant["config"]["objectives"]["sales_targets"]
     return {"funnel": funnel, "tiers": tiers, "signals_by_type": by_type, "confidence": conf, "lead_stages": lead_stages,
-            "reply_rate": round(100.0 * replies / sent, 1) if sent else None, "targets": targets,
+            "reply_rate": round(100.0 * replies / sent, 1) if sent else None, "targets": targets, "country": country or "All countries",
+            "rm": dict(rm, released=released, awaiting=released - sum(rm.values()),
+                       response_rate=round(100.0 * sum(rm.values()) / released) if released else None),
+            "verified_signals": sum(1 for s in sigs if s.get("verified_by_human")),
+            "verified_contacts": sum(1 for c in pick("contact") if c.get("verified")),
             "last_scan_at": tenant["config"]["signals"].get("last_scan_at"), "usage": db.get_usage(tid)}
 
 

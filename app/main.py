@@ -265,11 +265,15 @@ def _filter(rows, q):
 
 
 @app.get("/api/records/{kind}")
-def list_records(request: Request, kind: str, account_id: str = None, status: str = None, parent_id: str = None, q: str = None, limit: int = 300):
+def list_records(request: Request, kind: str, account_id: str = None, status: str = None, parent_id: str = None, q: str = None, limit: int = 300,
+                 country: str = None):
     c = ctx(request)
     if kind not in KINDS:
         raise HTTPException(404, "Unknown kind")
     rows = db.find(c.tid, kind, account_id=account_id, status=status, parent_id=parent_id, limit=min(limit, 2000))
+    if country and kind not in ("plan", "list", "activity", "newsletter"):
+        ids = E.account_ids_for(c.tid, country)
+        rows = [r for r in rows if E.in_market(r, ids) or (kind == "signal" and not r.get("account_id") and E.country_match(r.get("country"), country))]
     return {"items": _filter(rows, q)}
 
 
@@ -688,9 +692,18 @@ def plan_gen(request: Request):
 
 
 @app.get("/api/metrics")
-def get_metrics(request: Request):
+def get_metrics(request: Request, country: str = None):
     c = ctx(request)
-    return E.metrics(c.tenant)
+    return E.metrics(c.tenant, country)
+
+
+@app.get("/api/countries")
+def countries(request: Request):
+    """The markets shown in the country selector, with how many accounts each has."""
+    c = ctx(request)
+    accs = db.find(c.tid, "account", limit=5000)
+    return {"countries": [{"name": n, "accounts": sum(1 for a in accs if E.country_match(a.get("country"), n))} for n in E.COUNTRIES],
+            "default": c.tenant["config"].get("default_country") or "Singapore"}
 
 
 @app.get("/api/governance")
@@ -878,9 +891,9 @@ def newsletter_html(request: Request, nid: str):
 
 
 @app.get("/api/tracker")
-def get_tracker(request: Request):
+def get_tracker(request: Request, country: str = None):
     c = ctx(request)
-    return D.tracker(c.tenant)
+    return D.tracker(c.tenant, country)
 
 
 # Public, token-based response pages used from the RM's email (no sign-in needed).

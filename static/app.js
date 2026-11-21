@@ -1,7 +1,7 @@
 /* AIGTM: one connected GTM workflow UI. Plain JS, no build step. */
 "use strict";
 
-const S = { me: null, page: "dashboard", arg: null, draft: null, meta: null, jobs: {}, filters: {}, cache: {} };
+const S = { me: null, page: "dashboard", arg: null, draft: null, meta: null, jobs: {}, filters: {}, cache: {}, country: null, countries: [] };
 const root = document.getElementById("root");
 
 // Theme: "system" follows the OS; "light" / "dark" are remembered per browser.
@@ -142,12 +142,22 @@ async function boot() {
   route();
 }
 
+async function loadCountries() {
+  try {
+    const r = await api("/api/countries");
+    S.countries = r.countries; S.countriesFor = S.me.tenant.id;
+    let saved = null;
+    try { saved = localStorage.getItem("aigtm_country_" + S.me.tenant.id); } catch (e) { saved = null; }
+    if (S.country === null || saved !== null) S.country = saved !== null ? saved : r.default;
+  } catch (e) { S.countries = []; if (S.country === null) S.country = ""; }
+}
 async function render() {
   if (!S.me) return renderAuth();
   if (!S.me.tenant) return renderNoWorkspace();
   if (!root.querySelector(".app")) {
     root.innerHTML = `<div class="app"><aside class="side" id="side"></aside><div class="main"><div class="top" id="top"></div><div class="content" id="page"></div></div></div>`;
   }
+  if (S.country === null || S.countriesFor !== S.me.tenant.id) await loadCountries();
   renderSide(); renderTop();
   const page = document.getElementById("page");
   const name = S.page, fn = PAGES[name] || PAGES.dashboard;
@@ -180,12 +190,17 @@ function renderTop() {
       ${S.me.workspaces.map((w) => `<option value="${w.tenant_id}" ${w.tenant_id === S.me.tenant.id ? "selected" : ""}>${esc(w.name)}</option>`).join("")}
       <option value="__new">+ New client workspace…</option>
     </select>
+    <select id="mkt" style="width:auto" title="Market: every page and stat shows this country">
+      <option value="">🌐 All countries</option>
+      ${S.countries.map((c) => `<option value="${esc(c.name)}" ${S.country === c.name ? "selected" : ""}>${esc(c.name)} (${c.accounts})</option>`).join("")}
+    </select>
     <span class="grow"></span>
     ${jobs.map((j) => `<span class="job"><span class="spin"></span>${esc(j.label)}: ${esc(j.progress || "")}</span>`).join("")}
     ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill warn" title="Add ANTHROPIC_API_KEY or OPENAI_API_KEY">Rule-based mode (no AI key)</span>` : `<span class="pill ok" title="AI provider: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}"><span class="live-dot"></span>&nbsp;Agent is Active</span>`}
     <button class="btn sm" data-act="theme" title="${themeTitle()}" aria-label="Toggle dark mode">${themeIcon()}</button>
     ${can("write") ? `<button class="btn primary" data-act="scan" ${jobs.some((j) => j.label === "Live scan") ? "disabled" : ""}>Scan now</button>` : ""}`;
   top.querySelector("#ws").onchange = (e) => switchWs(e.target.value);
+  top.querySelector("#mkt").onchange = (e) => { S.country = e.target.value || ""; try { localStorage.setItem("aigtm_country_" + S.me.tenant.id, S.country); } catch (err) { /* ignore */ } S.filters = {}; render(); };
 }
 
 async function switchWs(id) {
@@ -196,7 +211,7 @@ async function switchWs(id) {
   } else {
     await guard(() => post("/api/workspaces/switch", { tenant_id: id }));
   }
-  S.me = await api("/api/me"); S.cache = {};
+  S.me = await api("/api/me"); S.cache = {}; S.country = null;
   location.hash = id === "__new" ? "#/setup" : "#/dashboard";
   render();
 }
@@ -235,8 +250,12 @@ function renderNoWorkspace() {
 }
 
 // ------------------------------------------------------------ data helpers
+const UNSCOPED = new Set(["plan", "list", "activity", "newsletter"]);
+const cq = (sep) => (S.country ? `${sep}country=${encodeURIComponent(S.country)}` : "");
 async function records(kind, params) {
-  const q = new URLSearchParams(params || {}).toString();
+  params = Object.assign({}, params || {});
+  if (S.country && !UNSCOPED.has(kind)) params.country = S.country;
+  const q = new URLSearchParams(params).toString();
   return (await api(`/api/records/${kind}${q ? "?" + q : ""}`)).items;
 }
 async function loadConfig() {
@@ -250,12 +269,12 @@ const emptyCard = (title, text, action) => `<div class="card empty"><b>${title}<
 const PAGES = {}, AFTER = {};
 
 PAGES.dashboard = async () => {
-  const [m, cfg, accounts, sigs] = await Promise.all([api("/api/metrics"), api("/api/config"), records("account", { limit: 500 }), records("signal", { limit: 8 })]);
+  const [m, cfg, accounts, sigs] = await Promise.all([api("/api/metrics" + cq("?")), api("/api/config"), records("account", { limit: 500 }), records("signal", { limit: 8 })]);
   const top = accounts.filter((a) => a.score).sort((a, b) => b.score.total - a.score.total).slice(0, 8);
   const done = cfg.completeness.filter((c) => c.done).length;
   const t = m.targets || {};
   const qualified = m.funnel.find((f) => f.stage === "Qualified").n;
-  return head(esc(S.me.tenant.name), `Connected GTM pipeline · last live scan ${ago(m.last_scan_at)}`,
+  return head(esc(S.me.tenant.name), `${esc(m.country)} market · connected GTM pipeline · ${m.verified_signals} verified signals · ${m.verified_contacts} verified decision makers`,
     `<a class="btn" href="#/signals">Review signals</a>`) +
     (!S.me.ai.claude && !S.me.ai.openai ? `<div class="banner">Rule-based mode: signals are fetched live with real source links, but classification uses keyword rules and company names are marked as guesses. Add <span class="mono">ANTHROPIC_API_KEY</span> (and optionally <span class="mono">OPENAI_API_KEY</span>) for AI research, opportunity briefs, outreach and handovers.</div>` : "") +
     `<div class="flow" style="margin-bottom:14px">${m.funnel.map((f) => `<div class="step"><div class="v">${f.n}</div><div class="l">${esc(f.stage)}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>
@@ -264,6 +283,12 @@ PAGES.dashboard = async () => {
       <div class="card kpi"><div class="l">Qualified leads vs target</div><div class="v">${qualified}<span class="faint" style="font-size:15px"> / ${t.qualified_leads || "—"}</span></div><div class="bar"><i style="width:${t.qualified_leads ? Math.min(100, 100 * qualified / t.qualified_leads) : 0}%"></i></div></div>
       <div class="card kpi"><div class="l">Reply rate</div><div class="v">${m.reply_rate == null ? "—" : m.reply_rate + "%"}</div><div class="small faint">replies ÷ messages sent</div></div>
       <div class="card kpi"><div class="l">AI calls this month</div><div class="v">${m.usage.ai_calls || 0}</div><div class="small faint">${m.usage.fetches || 0} source fetches</div></div>
+    </div>
+    <div class="grid g4" style="margin-bottom:12px">
+      <div class="card kpi"><div class="l">Intelligence released to RMs</div><div class="v">${m.rm.released}</div><div class="small faint">${m.rm.awaiting} awaiting a response</div></div>
+      <div class="card kpi"><div class="l">RM accepted</div><div class="v" style="color:var(--ok)">${m.rm.actioned}</div><div class="small faint"><a href="#/tracker">Intelligence tracker →</a></div></div>
+      <div class="card kpi"><div class="l">On hold · Rejected</div><div class="v">${m.rm.parked} · ${m.rm.rejected}</div></div>
+      <div class="card kpi"><div class="l">RM response rate</div><div class="v">${m.rm.response_rate == null ? "—" : m.rm.response_rate + "%"}</div><div class="small faint">updates live</div></div>
     </div>
     <div class="grid g2">
       <div class="card"><div class="row between"><h2>Priority accounts</h2><a href="#/scoring" class="small">Scoring →</a></div>
@@ -762,7 +787,7 @@ AFTER.inbox = () => {
 const ACT_LABEL = { actioned: "✓ Accepted", parked: "On hold", rejected: "Rejected" };
 
 PAGES.tracker = async () => {
-  const t = await api("/api/tracker");
+  const t = await api("/api/tracker" + cq("?"));
   const c = t.counts, sent = c.released + c.delivered + c.actioned + c.parked + c.rejected;
   const done = c.actioned + c.parked + c.rejected;
   const f = S.filters.tracker || (S.filters.tracker = { country: "" });

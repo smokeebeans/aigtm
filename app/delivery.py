@@ -361,9 +361,10 @@ def send_newsletters(tenant, user, base_url, rm_user_id=None):
 
 # ------------------------------------------------------------------ management tracking
 
-def tracker(tenant):
+def tracker(tenant, country=None):
     tid = tenant["id"]
-    briefs = db.find(tid, "brief", limit=5000)
+    ids = E.account_ids_for(tid, country)
+    briefs = [b for b in db.find(tid, "brief", limit=5000) if E.in_market(b, ids)]
     stages = ["draft", "released", "delivered", "actioned", "parked", "rejected"]
     counts = {s: sum(1 for b in briefs if b["status"] == s) for s in stages}
     counts["opened"] = sum(1 for b in briefs if b.get("opened_at"))
