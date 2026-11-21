@@ -21,6 +21,19 @@ services:
         value: "1"
       - key: AIGTM_ALLOW_SIGNUP       # set to 0 once your team has accounts
         value: "1"
+      - key: AIGTM_BASE_URL           # used for the Accept / Hold / Reject links in RM emails
+        value: https://aigtm.onrender.com
+      # RM email newsletter via SendGrid SMTP
+      - key: SMTP_HOST
+        value: smtp.sendgrid.net
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        value: apikey                 # literally "apikey" for SendGrid
+      - key: SMTP_PASS                # the SendGrid API key (Mail Send). Set in the dashboard.
+        sync: false
+      - key: MAIL_FROM                # your SendGrid-verified sender address. Set in the dashboard.
+        sync: false
       # Set these in the Render dashboard (never commit them):
       - key: ANTHROPIC_API_KEY
         sync: false
