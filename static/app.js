@@ -113,16 +113,16 @@ const NAV = [
   ["Overview", [["dashboard", "Dashboard", "◎"]]],
   ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3], ["confidence", "Search confidence", 4],
     ["accounts", "Accounts", 5], ["people", "Decision makers", 6], ["scoring", "Scoring", 7], ["outreach", "Outreach", 8], ["content", "Content", 9],
-    ["leads", "Leads", 10], ["handover", "Sales handover", 11]]],
+    ["leads", "Leads", 10], ["approvals", "Human approval · EvolvWorks", 11], ["handover", "Sales handover", 12]]],
   ["Intelligence delivery", [["review", "Review & release", "✓"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
-  ["Operate", [["governance", "Governance & stack", 12], ["planner", "30-60-90 plan", 13]]],
+  ["Operate", [["governance", "Governance & stack", 13], ["planner", "30-60-90 plan", 14]]],
 ];
 
 window.addEventListener("hashchange", route);
 
 // Live updates: pages showing RM responses and stats refresh every 15 seconds while visible,
 // unless you are typing or a dialog is open.
-const LIVE_PAGES = new Set(["dashboard", "inbox", "tracker", "leads", "handover", "review"]);
+const LIVE_PAGES = new Set(["dashboard", "inbox", "tracker", "leads", "handover", "review", "approvals"]);
 setInterval(() => {
   if (!S.me || !S.me.tenant || document.hidden || !LIVE_PAGES.has(S.page) || document.querySelector(".modal-bg")) return;
   const a = document.activeElement;
@@ -693,7 +693,7 @@ PAGES.handover = async () => {
       const ov = h.account_overview || {};
       return `<div class="card"><div class="row between"><div><h2 style="margin:0">${esc(h.contact_name)} · <a href="#/account/${h.account_id}">${esc(h.account_name)}</a></h2>
         <div class="small muted">${tierPill(ov.tier)} score ${ov.score ?? "—"} · ${esc(ov.sla || "")} · ${bandPill(ov.confidence_band)}</div></div>
-        ${P(h.status === "accepted" ? "ok" : h.status === "rejected" ? "bad" : "warn", h.status.replace("_", " "))}</div>
+        <div class="row">${h.approval ? P("ok", "✓ Approved by EvolvWorks team") : P("warn", "Awaiting EvolvWorks approval")}${P(h.status === "accepted" ? "ok" : h.status === "rejected" ? "bad" : "warn", h.status.replace("_", " "))}</div></div>${h.approval ? `<div class="small faint" style="margin-top:4px">Approved by ${esc(h.approval.by)} ${ago(h.approval.at)}: ${esc(h.approval.note)}</div>` : ""}
       <div class="grid g2" style="margin-top:12px">
         <div><h3>Buying signals</h3>${(h.signals || []).map((s) => `<div class="small">• ${ext(s.url, s.title)} <span class="faint">${esc(s.publisher)}, ${fmtDate(s.date)} · ${esc(s.confidence || "")}</span></div>`).join("") || '<p class="muted small">None</p>'}
           <h3 style="margin-top:10px">Opportunity</h3>${h.opportunity ? `<div class="small">${oppPill(h.opportunity.status)} ${esc(h.opportunity.relevant_offer)}: ${esc(h.opportunity.why_it_matters)}<div class="faint">${esc(h.opportunity.rationale)}</div></div>` : '<p class="muted small">None</p>'}
@@ -710,6 +710,39 @@ PAGES.handover = async () => {
       ${can("sales") && h.status !== "accepted" ? `<div class="row" style="margin-top:10px"><button class="btn sm ok" data-act="decide" data-id="${h.id}" data-v="accepted">Accept</button><button class="btn sm" data-act="decide" data-id="${h.id}" data-v="needs_qualification">Request more qualification</button><button class="btn sm bad" data-act="decide" data-id="${h.id}" data-v="rejected">Reject</button></div>` : ""}
     </div>`;
     }).join("") : emptyCard("No handovers yet", "Move a lead to “Qualified” on the Leads board to prepare its handover card."));
+};
+
+// ---------- Human approval: the EvolvWorks team checks every outcome before it reaches a client RM or prospect
+PAGES.approvals = async () => {
+  const [q, mem] = await Promise.all([api("/api/approvals" + cq("?")), api("/api/delivery/members")]);
+  S.cache.members = mem.members;
+  const total = q.briefs.length + q.messages.length + q.handovers.length + q.content.length;
+  const sec = (title, n, sub, body) => `<div class="card"><div class="row between"><h2 style="margin:0">${title} <span class="pill ${n ? "warn" : "ok"}">${n ? n + " waiting" : "all approved"}</span></h2></div><p class="small muted" style="margin:4px 0 10px">${sub}</p>${body}</div>`;
+  const rmName = (id) => { const m = mem.members.find((x) => x.id === id); return m ? (m.name || m.email) : "no RM assigned"; };
+  return head("Human approval · EvolvWorks team", "AI agents and analysts prepare the work; the EvolvWorks team checks and approves every outcome before it reaches a client RM or a prospect.",
+    can("approve") ? "" : `<span class="pill">Read only (${S.me.tenant.role}). Approvals need the admin or owner role.</span>`) +
+    `<div class="grid g5" style="margin-bottom:12px">
+      <div class="card kpi"><div class="l">Waiting for approval</div><div class="v">${total}</div></div>
+      <div class="card kpi"><div class="l">Intelligence briefs</div><div class="v">${q.briefs.length}</div></div>
+      <div class="card kpi"><div class="l">Outreach messages</div><div class="v">${q.messages.length}</div></div>
+      <div class="card kpi"><div class="l">Handover cards</div><div class="v">${q.handovers.length}</div></div>
+      <div class="card kpi"><div class="l">Content pieces</div><div class="v">${q.content.length}</div></div></div>
+    ${q.unverified_signals.length || q.unverified_contacts.length ? `<div class="banner">${q.unverified_signals.length} signal(s) and ${q.unverified_contacts.length} contact(s) are not verified yet. <a href="#/signals">Signals</a> · <a href="#/people">Decision makers</a></div>` : `<div class="banner info">Every signal and decision maker in this market is verified by a person.</div>`}` +
+    sec("1. Intelligence briefs → RM", q.briefs.length, "Approve to release the brief to the account's relationship manager (RM inbox, and email once it is set up).",
+      q.briefs.length ? `<table><tr><th>Intelligence</th><th>Evidence</th><th>RM</th><th></th></tr>${q.briefs.map((b) => `<tr><td><b>${esc(b.account_name)}</b> ${tierPill(b.tier)}<div class="small">${esc(b.headline)}</div></td>
+        <td class="small">${b.sources.filter((x) => x.verified).length}/${b.sources.length} sources verified<br>${b.contacts.length} verified contact(s)</td><td class="small">${esc(rmName(b.rm_user_id))}</td>
+        <td><div class="row">${can("approve") ? `<button class="btn sm ok" data-act="approvebrief" data-id="${b.id}" data-rm="${esc(b.rm_user_id || "")}">✓ Approve &amp; release</button>` : ""}<a class="btn sm" href="#/review">Review / edit</a></div></td></tr>`).join("")}</table>` : '<p class="muted small">Nothing waiting.</p>') +
+    sec("2. Outreach messages → prospects", q.messages.length, "Approve each message before it can be sent. Edits are made on the Outreach page and need approval again.",
+      q.messages.length ? `<table><tr><th>To</th><th>Step</th><th>Message</th><th></th></tr>${q.messages.slice(0, 40).map((m) => `<tr><td><b>${esc(m.contact_name)}</b><div class="small muted">${esc(m.account_name)}</div></td><td class="small">${m.n} · ${esc(m.channel)}</td>
+        <td class="small">${m.subject ? `<b>${esc(m.subject)}</b><br>` : ""}${esc(m.body.slice(0, 160))}${m.body.length > 160 ? "…" : ""}</td>
+        <td><div class="row">${can("approve") ? `<button class="btn sm ok" data-act="approvestep" data-id="${m.sequence_id}" data-n="${m.n}">✓ Approve</button>` : ""}<a class="btn sm" href="#/outreach">Edit</a></div></td></tr>`).join("")}</table>${q.messages.length > 40 ? `<p class="small faint">Showing 40 of ${q.messages.length}.</p>` : ""}` : '<p class="muted small">Nothing waiting.</p>') +
+    sec("3. Sales handover cards → sales", q.handovers.length, "Check the card (sources, contacts, approach) before sales acts on it. Approved cards appear as approved on the Sales handover page.",
+      q.handovers.length ? `<table><tr><th>Lead</th><th>Card</th><th></th></tr>${q.handovers.map((h) => `<tr><td><b>${esc(h.contact_name)}</b><div class="small muted">${esc(h.account_name)}</div></td>
+        <td class="small">${(h.signals || []).length} signals · ${(h.contacts || []).length} contacts · ${(h.discovery_questions || []).length} questions<div class="faint">${esc((h.recommended_approach || "").slice(0, 140))}…</div></td>
+        <td><div class="row">${can("approve") ? `<button class="btn sm ok" data-act="approvehandover" data-id="${h.id}">✓ Approve card</button>` : ""}<a class="btn sm" href="#/handover">Open</a></div></td></tr>`).join("")}</table>` : '<p class="muted small">Nothing waiting.</p>') +
+    sec("4. Content", q.content.length, "Approve before publishing or sharing with the client.",
+      q.content.length ? `<table>${q.content.map((c) => `<tr><td><b>${esc(c.title)}</b><div class="small muted">${esc(c.type_label)}</div></td><td><div class="row">${can("approve") ? `<button class="btn sm ok" data-act="approvecontent" data-id="${c.id}">✓ Approve</button>` : ""}<a class="btn sm" href="#/content">Open</a></div></td></tr>`).join("")}</table>` : '<p class="muted small">Nothing waiting.</p>') +
+    `<div class="card"><h2>Recent approvals</h2>${q.approved_recent.length ? q.approved_recent.map((x) => `<div class="small" style="padding:3px 0">${new Date(x.at * 1000).toLocaleString()} · <b>${esc(x.user_email)}</b> · ${esc(x.action.replace(/_/g, " "))} ${esc(x.kind || "")}</div>`).join("") : '<p class="muted small">None yet.</p>'}</div>`;
 };
 
 // ---------- Intelligence delivery: AI discovers → person validates → released to RM → RM responds → tracked
@@ -994,6 +1027,16 @@ const ACT = {
           if (x) window.open(`/api/newsletters/${x.newsletter_id}/html`, "_blank", "noopener"); render(); }); }; });
   }),
   savebrief: () => guard(async () => { await api("/api/config", { method: "PUT", body: { config: { setup_brief: document.getElementById("as_text").value } } }); toast("Description saved"); render(); }),
+  approvebrief: (el) => guard(async () => {
+    let rm = el.dataset.rm;
+    if (!rm) { const m = (S.cache.members || [])[0]; if (!m || !confirm(`No RM assigned to this account. Release to ${m.name || m.email}?`)) return; rm = m.id; }
+    await post(`/api/briefs/${el.dataset.id}/release`, { rm_user_id: rm }); toast("Approved and released to the RM"); render();
+  }),
+  approvehandover: (el) => guard(async () => {
+    const note = prompt("How did you check this handover card? (recorded in the audit log)", "Checked sources, contacts and approach");
+    if (!note) return;
+    await post(`/api/handovers/${el.dataset.id}/approve`, { note }); toast("Handover card approved"); render();
+  }),
   prepareall: () => guard(async () => { const r = await post("/api/briefs/prepare"); toast(`${r.prepared} brief${r.prepared === 1 ? "" : "s"} ready for review`); render(); }),
   releasebrief: (el) => guard(async () => {
     const id = el.dataset.id, rm = document.getElementById("rm_" + id).value;

@@ -858,6 +858,46 @@ def respond_brief(request: Request, bid: str, p: dict = Body(...)):
     return D.respond(c.tenant, db.get(c.tid, bid), p.get("action"), c.user["email"], "app", p.get("reason"), p.get("note", ""), p.get("park_until"))
 
 
+@app.post("/api/handovers/{hid}/approve")
+def approve_handover(request: Request, hid: str, p: dict = Body(default={})):
+    """EvolvWorks team approval of a handover card before it goes to sales (works without email)."""
+    c = ctx(request)
+    c.need("approve")
+    h = db.get(c.tid, hid, "handover")
+    if not h:
+        raise HTTPException(404, "Not found")
+    note = (p.get("note") or "").strip()
+    if not note:
+        raise HTTPException(400, "Record how you checked this handover")
+    db.update(c.tid, hid, {"approval": {"by": c.user["email"], "at": time.time(), "note": note}})
+    E.log_activity(c.tenant, c.user, h["lead_id"], "approval", "EvolvWorks team approved the handover card: " + note)
+    db.audit(c.tid, c.user, "handover_approved", "handover", hid, {"note": note})
+    return {"ok": True}
+
+
+@app.get("/api/approvals")
+def approvals(request: Request, country: str = None):
+    """Everything waiting for EvolvWorks team approval, in one list."""
+    c = ctx(request)
+    ids = E.account_ids_for(c.tid, country)
+    pick = lambda kind, **kw: [r for r in db.find(c.tid, kind, limit=2000, **kw) if E.in_market(r, ids)]
+    steps = [{"sequence_id": q["id"], "contact_name": q["contact_name"], "account_name": q["account_name"], "account_id": q["account_id"],
+              "n": s["n"], "channel": s["channel"], "subject": s.get("subject"), "body": s["body"]}
+             for q in pick("sequence") for s in q["steps"] if s["status"] == "draft"]
+    content = [x for x in db.find(c.tid, "content", limit=500) if x["status"] == "draft" and (ids is None or not x.get("account_id") or x["account_id"] in ids)]
+    return {
+        "briefs": pick("brief", status="draft"),
+        "messages": steps,
+        "handovers": [h for h in pick("handover", status="pending") if not h.get("approval")],
+        "content": content,
+        "unverified_signals": [s for s in pick("signal") if not s.get("verified_by_human") and s.get("status") != "dismissed"],
+        "unverified_contacts": [x for x in pick("contact") if not x.get("verified")],
+        "approved_recent": db.query("SELECT user_email, action, kind, at FROM audit WHERE tenant_id=? AND action IN "
+                                    "('brief_released','approve_message','handover_approved','handover_verified','edit','verify_signal','verify_contact') "
+                                    "ORDER BY at DESC LIMIT 15", (c.tid,)),
+    }
+
+
 @app.post("/api/handovers/{hid}/email")
 def email_handover(request: Request, hid: str, p: dict = Body(...)):
     """Verify a sales handover, release it to the RM and email it with Accept / Hold / Reject buttons."""
