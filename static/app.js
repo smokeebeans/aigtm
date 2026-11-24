@@ -111,11 +111,11 @@ function summarize(r) {
 // ------------------------------------------------------------ routing
 const NAV = [
   ["Overview", [["dashboard", "Dashboard", "◎"]]],
-  ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3], ["confidence", "Search confidence", 4],
-    ["accounts", "Accounts", 5], ["people", "Decision makers", 6], ["scoring", "Scoring", 7], ["content", "Content", 8],
-    ["leads", "Leads", 9], ["approvals", "Human approval · EvolvWorks", 10], ["handover", "Sales handover", 11]]],
+  ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3],
+    ["accounts", "Accounts", 4], ["people", "Decision makers", 5], ["scoring", "Scoring", 6],
+    ["leads", "Leads", 7], ["approvals", "Human approval · EvolvWorks", 8], ["handover", "Sales handover", 9]]],
   ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation", "⇄"], ["inbox", "RM inbox", "✉"], ["outreach", "Outreach", "➤"], ["tracker", "Intelligence tracker", "◷"]]],
-  ["Operate", [["governance", "Governance & stack", 12], ["planner", "30-60-90 plan", 13]]],
+  ["Operate", [["governance", "Governance & stack", 10], ["planner", "30-60-90 plan", 11]]],
 ];
 
 window.addEventListener("hashchange", route);
@@ -499,7 +499,7 @@ PAGES.opportunities = async () => {
           <div><b>Likely impact:</b> ${esc(o.business_impact)}</div><div><b>Recommended approach:</b> ${esc(o.recommended_approach)}</div></div>
         <div style="margin-top:6px"><b>Rationale:</b> ${esc(o.rationale)}</div>
         ${(o.open_questions || []).length ? `<div style="margin-top:6px"><b>Still to confirm:</b> ${o.open_questions.map(esc).join(" · ")}</div>` : ""}</div>
-      ${can("write") ? `<div class="row" style="margin-top:10px"><a class="btn sm" href="#/account/${o.account_id}">Open account</a><button class="btn sm" data-act="gencontent" data-acc="${o.account_id}" data-opp="${o.id}">Generate content</button></div>` : ""}
+      ${can("write") ? `<div class="row" style="margin-top:10px"><a class="btn sm" href="#/account/${o.account_id}">Open account</a></div>` : ""}
     </div>`).join("") : emptyCard("No opportunities yet", "Opportunities are built automatically from relevant signals, or from a signal's “→ Opportunity” button."));
 };
 AFTER.opportunities = () => { const el = document.getElementById("f_os"); el.onchange = () => { S.filters.opp.status = el.value; render(); }; };
@@ -559,7 +559,7 @@ PAGES.account = async () => {
   const factRows = Object.entries(facts).filter(([k, v]) => v && (!Array.isArray(v) || v.length));
   return `<div class="small" style="margin-bottom:6px"><a href="#/accounts">← Accounts</a></div>` +
     head(esc(a.name), `${a.website ? ext(a.website.startsWith("http") ? a.website : "https://" + a.website, a.website) : '<span class="faint">No website yet</span>'} · ${esc(a.verification || "")} · origin: ${esc(a.origin)}${a.country ? " · " + esc(a.country) : ""} · RM: ${a.rm_user_id ? "assigned" : "<a href='#' data-act='editaccount'>assign an RM</a>"}`,
-      can("write") ? `<button class="btn" data-act="editaccount">Edit</button><button class="btn" data-act="enrich" data-id="${a.id}">Research website</button><button class="btn" data-act="rescore" data-id="${a.id}">Rescore</button><button class="btn" data-act="gencontent" data-acc="${a.id}">Generate content</button>` : "") +
+      can("write") ? `<button class="btn" data-act="editaccount">Edit</button><button class="btn" data-act="enrich" data-id="${a.id}">Research website</button><button class="btn" data-act="rescore" data-id="${a.id}">Rescore</button>` : "") +
     `<div class="grid g4" style="margin-bottom:12px">
       <div class="card kpi"><div class="l">GTM priority score</div><div class="v">${sc.total ?? "—"}</div><div>${tierPill(sc.tier)}</div></div>
       <div class="card kpi"><div class="l">Response SLA</div><div style="font-weight:600;margin-top:6px">${esc(sc.sla || "—")}</div>${sc.gate ? `<div class="small" style="color:var(--warn)">${esc(sc.gate)}</div>` : ""}</div>
@@ -721,18 +721,17 @@ PAGES.handover = async () => {
 PAGES.approvals = async () => {
   const [q, mem] = await Promise.all([api("/api/approvals" + cq("?")), api("/api/delivery/members")]);
   S.cache.members = mem.members;
-  const total = q.briefs.length + q.messages.length + q.handovers.length + q.content.length;
+  const total = q.briefs.length + q.messages.length + q.handovers.length;
   const sec = (title, n, sub, body) => `<div class="card"><div class="row between"><h2 style="margin:0">${title} <span class="pill ${n ? "warn" : "ok"}">${n ? n + " waiting" : "all approved"}</span></h2></div><p class="small muted" style="margin:4px 0 10px">${sub}</p>${body}</div>`;
   const rmName = (id) => { const m = mem.members.find((x) => x.id === id); return m ? (m.name || m.email) : "no RM assigned"; };
   const weekly = q.allocation_mode === "weekly";
   return head("Human approval · EvolvWorks team", "AI agents and analysts prepare the work; the EvolvWorks team checks and approves every outcome before it reaches a client RM or a prospect.",
     can("approve") ? "" : `<span class="pill">Read only (${S.me.tenant.role}). Approvals need the admin or owner role.</span>`) +
-    `<div class="grid g5" style="margin-bottom:12px">
+    `<div class="grid g4" style="margin-bottom:12px">
       <div class="card kpi"><div class="l">Waiting for approval</div><div class="v">${total}</div></div>
       <div class="card kpi"><div class="l">Intelligence briefs</div><div class="v">${q.briefs.length}</div></div>
       <div class="card kpi"><div class="l">Outreach messages</div><div class="v">${q.messages.length}</div></div>
-      <div class="card kpi"><div class="l">Handover cards</div><div class="v">${q.handovers.length}</div></div>
-      <div class="card kpi"><div class="l">Content pieces</div><div class="v">${q.content.length}</div></div></div>
+      <div class="card kpi"><div class="l">Handover cards</div><div class="v">${q.handovers.length}</div></div></div>
     ${q.unverified_signals.length || q.unverified_contacts.length ? `<div class="banner">${q.unverified_signals.length} signal(s) and ${q.unverified_contacts.length} contact(s) are not verified yet. <a href="#/signals">Signals</a> · <a href="#/people">Decision makers</a></div>` : `<div class="banner info">Every signal and decision maker in this market is verified by a person.</div>`}` +
     `<div class="flow" style="margin:0 0 14px">${["Stage 1 · EvolvWorks review: score, open every link, check contacts", weekly ? "Allocate to an RM in the weekly review (" + q.next_meeting + ")" : "Release to RM (or don’t push)", "Stage 2 · RM decides: Accept · Hold · Reject", "Outreach: EvolvWorks helps, or RM does it"].map((x, i) => `<div class="step" style="${i === 0 ? "border-color:var(--accent)" : ""}"><div class="l">${i === 0 ? "You are here" : "Then"}</div><div style="font-weight:600;font-size:13px">${x}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>` +
     `<div class="banner info">RM allocation: <b>${weekly ? "weekly review" : "live"}</b>. ${weekly ? `Approved items wait for the weekly allocation meeting (next: ${esc(q.next_meeting)}), where each one is given to an RM.` : "The reviewer picks the RM when releasing."} ${q.awaiting_allocation ? `<b>${q.awaiting_allocation}</b> approved item(s) waiting for allocation. ` : ""}<a href="#/allocation">RM allocation →</a></div>` +
@@ -758,8 +757,6 @@ PAGES.approvals = async () => {
       q.handovers.length ? `<table><tr><th>Lead</th><th>Card</th><th></th></tr>${q.handovers.map((h) => `<tr><td><b>${esc(h.contact_name)}</b><div class="small muted">${esc(h.account_name)}</div></td>
         <td class="small">${(h.signals || []).length} signals · ${(h.contacts || []).length} contacts · ${(h.discovery_questions || []).length} questions<div class="faint">${esc((h.recommended_approach || "").slice(0, 140))}…</div></td>
         <td><div class="row">${can("approve") ? `<button class="btn sm ok" data-act="approvehandover" data-id="${h.id}">✓ Approve card</button>` : ""}<a class="btn sm" href="#/handover">Open</a></div></td></tr>`).join("")}</table>` : '<p class="muted small">Nothing waiting.</p>') +
-    sec("4. Content", q.content.length, "Approve before publishing or sharing with the client.",
-      q.content.length ? `<table>${q.content.map((c) => `<tr><td><b>${esc(c.title)}</b><div class="small muted">${esc(c.type_label)}</div></td><td><div class="row">${can("approve") ? `<button class="btn sm ok" data-act="approvecontent" data-id="${c.id}">✓ Approve</button>` : ""}<a class="btn sm" href="#/content">Open</a></div></td></tr>`).join("")}</table>` : '<p class="muted small">Nothing waiting.</p>') +
     `<div class="card"><h2>Recent approvals</h2>${q.approved_recent.length ? q.approved_recent.map((x) => `<div class="small" style="padding:3px 0">${new Date(x.at * 1000).toLocaleString()} · <b>${esc(x.user_email)}</b> · ${esc(x.action.replace(/_/g, " "))} ${esc(x.kind || "")}</div>`).join("") : '<p class="muted small">None yet.</p>'}</div>`;
 };
 
