@@ -14,7 +14,7 @@ call("POST", "/api/contacts/%s/verify" % c["id"], {"verified": True, "note": "t"
 sig = call("GET", "/api/records/signal?account_id=" + acc["id"])["items"][0]
 call("POST", "/api/signals/%s/verify" % sig["id"], {"verified": True, "note": "t"})
 for b in call("GET", "/api/records/brief?limit=200")["items"]:
-    if b["account_id"] == acc["id"] and b["status"] == "draft":
+    if b["account_id"] == acc["id"]:
         call("DELETE", "/api/records/brief/" + b["id"])
 opp = opp0
 b = call("POST", "/api/briefs/prepare", {"opportunity_id": opp["id"]})["brief"]
