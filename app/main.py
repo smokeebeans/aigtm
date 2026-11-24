@@ -1016,7 +1016,8 @@ def newsletter_preview(request: Request, style: str = "rich", country: str = Non
     c = ctx(request)
     ids = E.account_ids_for(c.tid, country)
     pool = [b for b in db.find(c.tid, "brief", limit=200) if E.in_market(b, ids)]
-    items = [b for b in pool if b["status"] in ("released", "delivered")] or [b for b in pool if b["status"] == "draft"]
+    # Released items first; opportunities still in EvolvWorks review are included so the preview shows the full set.
+    items = [b for b in pool if b["status"] in ("released", "delivered", "draft")]
     accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
     for b in items:
         sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
