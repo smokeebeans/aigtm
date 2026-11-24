@@ -471,6 +471,8 @@ def metrics(tenant, country=None):
     lead_stages = {st: sum(1 for l in leads if l["status"] == st) for st in LEAD_STAGES}
     briefs = pick("brief")
     rm = {k: sum(1 for b in briefs if b["status"] == k) for k in ("actioned", "parked", "rejected")}
+    rm["outreach_evolvworks"] = sum(1 for b in briefs if (b.get("outreach") or {}).get("mode") == "evolvworks")
+    rm["outreach_self"] = sum(1 for b in briefs if (b.get("outreach") or {}).get("mode") == "self")
     released = sum(1 for b in briefs if b["status"] != "draft")
     funnel = [
         {"stage": "Signals", "n": len(sigs)}, {"stage": "Opportunities", "n": len(pick("opportunity"))},
@@ -483,8 +485,8 @@ def metrics(tenant, country=None):
     targets = tenant["config"]["objectives"]["sales_targets"]
     return {"funnel": funnel, "tiers": tiers, "signals_by_type": by_type, "confidence": conf, "lead_stages": lead_stages,
             "reply_rate": round(100.0 * replies / sent, 1) if sent else None, "targets": targets, "country": country or "All countries",
-            "rm": dict(rm, released=released, awaiting=released - sum(rm.values()),
-                       response_rate=round(100.0 * sum(rm.values()) / released) if released else None),
+            "rm": dict(rm, released=released, awaiting=released - (rm["actioned"] + rm["parked"] + rm["rejected"]),
+                       response_rate=round(100.0 * (rm["actioned"] + rm["parked"] + rm["rejected"]) / released) if released else None),
             "verified_signals": sum(1 for s in sigs if s.get("verified_by_human")),
             "verified_contacts": sum(1 for c in pick("contact") if c.get("verified")),
             "last_scan_at": tenant["config"]["signals"].get("last_scan_at"), "usage": db.get_usage(tid)}

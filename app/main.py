@@ -855,7 +855,8 @@ def respond_brief(request: Request, bid: str, p: dict = Body(...)):
     if b.get("rm_user_id") != c.user["id"] and not c.can("approve"):
         raise HTTPException(403, "Only the assigned RM (or a reviewer) can respond")
     D.mark_opened(c.tenant, b, "app")
-    return D.respond(c.tenant, db.get(c.tid, bid), p.get("action"), c.user["email"], "app", p.get("reason"), p.get("note", ""), p.get("park_until"))
+    return D.respond(c.tenant, db.get(c.tid, bid), p.get("action"), c.user["email"], "app", p.get("reason"), p.get("note", ""), p.get("park_until"),
+                     p.get("confirmation"), p.get("outreach"))
 
 
 @app.post("/api/handovers/{hid}/approve")
@@ -885,8 +886,16 @@ def approvals(request: Request, country: str = None):
               "n": s["n"], "channel": s["channel"], "subject": s.get("subject"), "body": s["body"]}
              for q in pick("sequence") for s in q["steps"] if s["status"] == "draft"]
     content = [x for x in db.find(c.tid, "content", limit=500) if x["status"] == "draft" and (ids is None or not x.get("account_id") or x["account_id"] in ids)]
+    accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
+    briefs = pick("brief", status="draft")
+    for b in briefs:
+        sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
+        b["score"], b["tier"], b["gate"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier")), sc.get("gate")
+        b["score_breakdown"] = [{"label": x["label"], "points": x["points"], "reason": x["reason"]} for x in sc.get("breakdown") or []]
+    briefs.sort(key=lambda b: -(b.get("score") or 0))
     return {
-        "briefs": pick("brief", status="draft"),
+        "withheld": pick("brief", status="withheld"),
+        "briefs": briefs,
         "messages": steps,
         "handovers": [h for h in pick("handover", status="pending") if not h.get("approval")],
         "content": content,
@@ -931,9 +940,64 @@ def newsletter_html(request: Request, nid: str):
 
 
 @app.get("/api/tracker")
-def get_tracker(request: Request, country: str = None):
+def get_tracker(request: Request, country: str = None, rm: str = None):
     c = ctx(request)
-    return D.tracker(c.tenant, country)
+    # RMs (sales role) only see their own opportunities; the EvolvWorks team sees the whole pipeline.
+    rm_id = c.user["id"] if c.role == "sales" else (c.user["id"] if rm == "me" else None)
+    return D.tracker(c.tenant, country, rm_id)
+
+
+@app.get("/api/inbox")
+def rm_inbox(request: Request, country: str = None, mine: int = 0):
+    """What the RM reads: released opportunities with score, who to contact (LinkedIn), and a ready-to-use email."""
+    c = ctx(request)
+    ids = E.account_ids_for(c.tid, country)
+    items = [b for b in db.find(c.tid, "brief", limit=2000) if b["status"] not in ("draft", "withheld") and E.in_market(b, ids)]
+    if c.role == "sales" or mine:
+        items = [b for b in items if b.get("rm_user_id") == c.user["id"]]
+    accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
+    for b in items:
+        b["email_template"] = D.email_template(c.tenant, b)
+        sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
+        b["score"], b["tier"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier"))
+        b["score_breakdown"] = [{"label": x["label"], "points": x["points"], "weight": x["weight"], "reason": x["reason"]} for x in sc.get("breakdown") or []]
+    return {"items": items, "confirmations": D.ACCEPT_CONFIRMATIONS, "outreach_modes": D.OUTREACH_MODES, "reject_reasons": D.REJECT_REASONS,
+            "rm_view": c.role == "sales"}
+
+
+@app.post("/api/briefs/{bid}/check-links")
+def brief_check_links(request: Request, bid: str):
+    c = ctx(request)
+    c.need("approve")
+    if not db.get(c.tid, bid, "brief"):
+        raise HTTPException(404, "Not found")
+    return D.check_links(c.tenant, bid, c.user)
+
+
+@app.post("/api/briefs/{bid}/withhold")
+def brief_withhold(request: Request, bid: str, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")
+    if not (p.get("note") or "").strip():
+        raise HTTPException(400, "Say why this should not go to the RM")
+    D.withhold(c.tenant, c.user, bid, p["note"].strip())
+    return {"ok": True}
+
+
+@app.get("/api/newsletters/preview")
+def newsletter_preview(request: Request, style: str = "rich", country: str = None, live: int = 0):
+    """Preview the RM email with the opportunities currently released (or awaiting review if none). Nothing is sent."""
+    c = ctx(request)
+    ids = E.account_ids_for(c.tid, country)
+    pool = [b for b in db.find(c.tid, "brief", limit=200) if E.in_market(b, ids)]
+    items = [b for b in pool if b["status"] in ("released", "delivered")] or [b for b in pool if b["status"] == "draft"]
+    accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
+    for b in items:
+        sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
+        b["score"], b["tier"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier"))
+    items.sort(key=lambda b: -(b.get("score") or 0))
+    rm = {"name": "Relationship Manager", "email": ""}
+    return HTMLResponse(D.render_newsletter(c.tenant, rm, items[:6], base_url(request), style="simple" if style == "simple" else "rich", live_buttons=bool(live)))
 
 
 # Public, token-based response pages used from the RM's email (no sign-in needed).
@@ -974,18 +1038,22 @@ def respond_page(token: str, a: str = "actioned"):
         r = b["response"]
         cur = '<p style="background:#f3f1fa;border-radius:8px;padding:8px 10px;font-size:13px">Current response: <b>%s</b> by %s. Submitting again updates it.</p>' % (D.ACTIONS[r["action"]], D._e(r["by"]))
     opt = lambda v, t: '<label style="display:block;margin:6px 0"><input type="radio" name="action" value="%s" %s> %s</label>' % (v, "checked" if v == a else "", t)
+    conf = "".join('<label style="display:block;margin:4px 0"><input type="radio" name="confirmation" value="%s" %s> %s</label>' % (k, "checked" if k == "followup" else "", D._e(v)) for k, v in D.ACCEPT_CONFIRMATIONS.items())
+    outr = "".join('<label style="display:block;margin:4px 0"><input type="radio" name="outreach" value="%s" %s> %s</label>' % (k, "checked" if k == "evolvworks" else "", D._e(v)) for k, v in D.OUTREACH_MODES.items())
+    accept_block = ('<div style="margin:10px 0;padding:10px 12px;background:#f3f1fa;border-radius:8px"><b>If accepting: what have you done?</b>%s'
+                    '<div style="margin-top:8px"><b>Who does the outreach?</b>%s</div></div>' % (conf, outr))
     reasons = "".join('<option value="%s">%s</option>' % (k, D._e(v)) for k, v in D.REJECT_REASONS.items())
     park = time.strftime("%Y-%m-%d", time.localtime(time.time() + 14 * 86400))
     body = ('<div style="font:600 12px Arial;color:#6236e0;text-transform:uppercase">%s</div><h2 style="margin:6px 0 10px">%s</h2>'
             '<p style="color:#5f5a75">%s</p>%s'
-            '<form method="post" action="/r/%s">%s%s%s'
+            '<form method="post" action="/r/%s">%s%s%s%s'
             '<div style="margin:10px 0"><label>Hold until<br><input type="date" name="park_until" value="%s" style="padding:6px;border:1px solid #e6e2f0;border-radius:6px"></label></div>'
             '<div style="margin:10px 0"><label>If rejecting, why?<br><select name="reason" style="padding:6px;border:1px solid #e6e2f0;border-radius:6px">%s</select></label></div>'
             '<div style="margin:10px 0"><label>Note (optional)<br><textarea name="note" rows="3" style="width:100%%;padding:8px;border:1px solid #e6e2f0;border-radius:6px"></textarea></label></div>'
             '<button style="background:linear-gradient(100deg,#a63bd8,#6236e0);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-weight:600;cursor:pointer">Confirm response</button></form>'
             % (D._e(b.get("account_name")), D._e(b["headline"]), D._e(b.get("why_it_matters")), cur, token,
                opt("actioned", "&#10003; <b>Accept</b>: I am taking this forward"), opt("parked", "<b>Hold</b>: remind me on the date below"),
-               opt("rejected", "<b>Reject</b>: this is not useful or not correct"), park, reasons))
+               opt("rejected", "<b>Reject</b>: this is not useful or not correct"), accept_block, park, reasons))
     return _page("Respond to intelligence", body)
 
 
@@ -997,7 +1065,7 @@ async def respond_submit(token: str, request: Request):
     form = dict((await request.form()).items())
     try:
         D.respond(tenant, b, form.get("action"), b.get("rm_email") or "rm", "email", form.get("reason") if form.get("action") == "rejected" else None,
-                  form.get("note", ""), form.get("park_until"))
+                  form.get("note", ""), form.get("park_until"), form.get("confirmation"), form.get("outreach"))
     except ValueError as e:
         return _page("Could not record", "<h2>Could not record your response</h2><p>%s</p><p><a href='/r/%s'>Try again</a></p>" % (D._e(e), token))
     label = D.ACTIONS[form.get("action")]

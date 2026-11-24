@@ -10,6 +10,7 @@ import os
 import secrets
 import smtplib
 import time
+import urllib.parse
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -23,6 +24,18 @@ REJECT_REASONS = {
     "other": "Other",
 }
 ACTIONS = {"actioned": "Accepted", "parked": "On hold", "rejected": "Rejected"}
+# What the RM has actually done or intends to do when accepting (one click, note optional)
+ACCEPT_CONFIRMATIONS = {
+    "contacted": "I have already reached out",
+    "tracking": "Already tracking this opportunity",
+    "followup": "Added to my follow-up list",
+    "note": "Accepted (see note)",
+}
+# Accepting is not the same as executing outreach: the RM chooses who does it
+OUTREACH_MODES = {
+    "evolvworks": "Help me with outreach (EvolvWorks)",
+    "self": "I will do the outreach myself",
+}
 
 
 def _hist(brief, event, by, note=""):
@@ -149,8 +162,8 @@ def release(tenant, user, brief_id, rm_user_id=None, edits=None):
     b = db.get(tid, brief_id, "brief")
     if not b:
         raise ValueError("Brief not found")
-    if b["status"] not in ("draft", "parked"):
-        raise ValueError("Only draft or parked intelligence can be released")
+    if b["status"] not in ("draft", "parked", "withheld"):
+        raise ValueError("Only draft, held-back or parked intelligence can be released")
     if not any(s.get("verified") for s in b.get("sources") or []):
         raise ValueError("At least one source must be verified by a person before release")
     rm_user_id = rm_user_id or b.get("rm_user_id")
@@ -170,7 +183,7 @@ def release(tenant, user, brief_id, rm_user_id=None, edits=None):
 
 # ------------------------------------------------------------------ RM response (comes back to the central system)
 
-def respond(tenant, brief, action, by, via="app", reason=None, note="", park_until=None):
+def respond(tenant, brief, action, by, via="app", reason=None, note="", park_until=None, confirmation=None, outreach=None):
     tid = tenant["id"]
     if action not in ACTIONS:
         raise ValueError("Unknown response")
@@ -189,8 +202,20 @@ def respond(tenant, brief, action, by, via="app", reason=None, note="", park_unt
             raise ValueError("Choose why this is rejected")
         resp["reason"] = reason
         resp["reason_label"] = REJECT_REASONS[reason]
+    if action == "actioned":
+        confirmation = confirmation or ("note" if note else None)
+        if confirmation not in ACCEPT_CONFIRMATIONS:
+            raise ValueError("Choose what you have done or will do (already contacted, already tracking, follow-up list, or note)")
+        if confirmation == "note" and not (note or "").strip():
+            raise ValueError("Add a short note, or pick one of the other options")
+        if outreach not in OUTREACH_MODES:
+            raise ValueError("Choose who does the outreach: EvolvWorks or you")
+        resp.update(confirmation=confirmation, confirmation_label=ACCEPT_CONFIRMATIONS[confirmation],
+                    outreach=outreach, outreach_label=OUTREACH_MODES[outreach])
+    detail = REJECT_REASONS.get(reason, "") if action == "rejected" else (
+        "%s; %s" % (resp["confirmation_label"], resp["outreach_label"]) if action == "actioned" else "")
     patch.update(response=resp, history=_hist(brief, ACTIONS[action].lower(), by,
-                                              (REJECT_REASONS.get(reason, "") + (": " if reason and note else "") + (note or "")).strip()))
+                                              (detail + (": " if detail and note else "") + (note or "")).strip()))
     db.update(tid, brief["id"], patch, status=action)
     actor = {"email": by}
     # Handover emails: the RM's answer is the sales decision on that lead.
@@ -198,6 +223,8 @@ def respond(tenant, brief, action, by, via="app", reason=None, note="", park_unt
         decision = {"actioned": "accepted", "parked": "needs_qualification", "rejected": "rejected"}[action]
         label = "%s via %s%s" % (ACTIONS[action], via, (": " + note) if note else "")
         E.decide_handover(tenant, actor, brief["handover_id"], decision, label)
+        if action == "actioned":
+            start_outreach(tenant, db.get(tid, brief["id"]), resp, actor)
         if action == "parked":
             db.update(tid, brief["lead_id"], {"follow_up_date": time.strftime("%Y-%m-%d", time.localtime(resp["park_until"]))}, status="Nurture")
         db.update(tid, brief["lead_id"], {"rm_response": dict(resp, label=ACTIONS[action]), "last_engagement_at": time.time()})
@@ -210,6 +237,8 @@ def respond(tenant, brief, action, by, via="app", reason=None, note="", park_unt
             E.log_activity(tenant, actor, lead["id"], "rm_action", "RM accepted intelligence: %s%s" % (brief["headline"][:120], (" (" + note + ")") if note else ""))
             db.update(tid, lead["id"], {"engagement": "RM accepted intelligence", "last_engagement_at": time.time(),
                                         "rm_response": dict(resp, label=ACTIONS[action])}, status="Engaged" if lead["status"] == "New" else None)
+    if action == "actioned":
+        start_outreach(tenant, db.get(tid, brief["id"]), resp, actor)
     if action in ("parked", "rejected"):  # record the RM's answer on the lead for the main contact too
         for c in (brief.get("contacts") or [])[:1]:
             lead = db.find_by_dedup(tid, "lead", c.get("contact_id") or "")
@@ -228,6 +257,94 @@ def respond(tenant, brief, action, by, via="app", reason=None, note="", park_unt
         db.update(tid, brief["account_id"], {"rm_feedback": "Marked not relevant by %s" % by})
     db.audit(tid, actor, "rm_" + action, "brief", brief["id"], {"via": via, "reason": reason, "note": note})
     return db.get(tid, brief["id"])
+
+
+def _primary_contact(brief):
+    cs = brief.get("contacts") or []
+    return cs[0] if cs else None
+
+
+def start_outreach(tenant, brief, resp, actor):
+    """Accepting starts the outreach workflow. EvolvWorks-assisted outreach gets a sequence in the
+    Outreach queue; RM-led outreach is recorded so the tracker shows who is acting."""
+    tid = tenant["id"]
+    c = _primary_contact(brief)
+    seq_id = None
+    if c and c.get("contact_id"):
+        seqs = [q for q in db.find(tid, "sequence", parent_id=c["contact_id"])]
+        if not seqs and resp["outreach"] == "evolvworks":
+            try:
+                seq_id = E.draft_sequence(tid, c["contact_id"], brief.get("opportunity_id"), actor)["sequence_id"]
+            except Exception:
+                seq_id = None
+        elif seqs:
+            seq_id = seqs[0]["id"]
+        if seq_id:
+            db.update(tid, seq_id, {"outreach_mode": resp["outreach"], "requested_by": resp["by"], "requested_at": resp["at"],
+                                    "execution_status": "EvolvWorks to execute" if resp["outreach"] == "evolvworks" else "RM handling",
+                                    "brief_id": brief["id"]})
+        lead = E.ensure_lead(tenant, c["contact_id"], user=actor)
+        db.update(tid, lead["id"], {"outreach_status": "EvolvWorks outreach requested" if resp["outreach"] == "evolvworks" else "RM doing outreach",
+                                    "rm_response": dict(resp, label=ACTIONS["actioned"]), "last_engagement_at": time.time()},
+                  status="Engaged" if resp.get("confirmation") == "contacted" and lead["status"] == "New" else None)
+        E.log_activity(tenant, actor, lead["id"], "rm_outreach", "%s · %s" % (resp["confirmation_label"], resp["outreach_label"]))
+    db.update(tid, brief["id"], {"outreach": {"mode": resp["outreach"], "label": resp["outreach_label"], "sequence_id": seq_id,
+                                              "status": "requested" if resp["outreach"] == "evolvworks" else "rm_handling", "at": resp["at"]}})
+
+
+def email_template(tenant, brief):
+    """A ready-to-use first email for the RM: from the approved outreach sequence if one exists, otherwise composed from the brief."""
+    c = _primary_contact(brief) or {}
+    client = (tenant["config"].get("company") or {}).get("name") or tenant["name"]
+    if c.get("contact_id"):
+        for q in db.find(tenant["id"], "sequence", parent_id=c["contact_id"]):
+            for st in q["steps"]:
+                if st["channel"] == "email" and st.get("body"):
+                    return {"to_name": c.get("name"), "to_title": c.get("title"), "linkedin": c.get("profile_url"), "email": c.get("email"),
+                            "subject": st.get("subject") or brief["headline"][:80], "body": st["body"], "from_sequence": q["id"]}
+    first = (c.get("name") or "there").split()[0] if c.get("name") else "there"
+    src = (brief.get("sources") or [{}])[0]
+    when = time.strftime("%d %b %Y", time.gmtime(src["date"])) if src.get("date") else ""
+    body = ("Dear %s,\n\nI noted %s%s.\n\n%s\n\n%s supports Singapore-based investors with India custody, clearing and fund services. "
+            "Would a short conversation, or a one-page note on how others have handled this, be useful?\n\nKind regards,\n[Your name]\n%s"
+            % (first, (brief.get("what_happened") or "").rstrip(".").replace("\n", " ")[:400], (" (%s, %s)" % (src.get("publisher") or "", when)) if src.get("publisher") else "",
+               brief.get("why_it_matters") or "", client, client))
+    subject = "%s: %s" % (brief.get("account_name"), (brief.get("offer") or "India custody").lower())
+    return {"to_name": c.get("name"), "to_title": c.get("title"), "linkedin": c.get("profile_url"), "email": c.get("email"),
+            "subject": subject, "body": body, "from_sequence": None}
+
+
+def check_links(tenant, brief_id, user):
+    """EvolvWorks QC: open every source link and record whether it works."""
+    import urllib.request
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    srcs = b.get("sources") or []
+    broken = 0
+    for s in srcs:
+        status = None
+        try:
+            req = urllib.request.Request(s["url"], headers={"User-Agent": "Mozilla/5.0 (compatible; AIGTM-LinkCheck/1.0)"})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                status = r.status
+        except Exception as e:
+            status = getattr(e, "code", None) or 0
+        s["link_status"] = "ok" if status and status < 400 else ("blocked (opens in a browser)" if status in (401, 403, 429, 999) else "broken")
+        s["link_code"] = status
+        broken += s["link_status"] == "broken"
+    db.update(tid, brief_id, {"sources": srcs, "links_checked_at": time.time(), "links_checked_by": user["email"], "links_broken": broken,
+                              "history": _hist(b, "links checked", user["email"], "%d of %d working" % (len(srcs) - broken, len(srcs)))})
+    db.audit(tid, user, "links_checked", "brief", brief_id, {"broken": broken})
+    return db.get(tid, brief_id)
+
+
+def withhold(tenant, user, brief_id, note):
+    """Internal decision not to push this opportunity to the RM (kept for the record)."""
+    b = db.get(tenant["id"], brief_id, "brief")
+    if b["status"] not in ("draft",):
+        raise ValueError("Only intelligence awaiting review can be held back")
+    db.update(tenant["id"], brief_id, {"withheld_note": note, "history": _hist(b, "not pushed to RM", user["email"], note)}, status="withheld")
+    db.audit(tenant["id"], user, "brief_withheld", "brief", brief_id, {"note": note})
 
 
 def find_by_token(token):
@@ -266,51 +383,91 @@ def _e(s):
     return html.escape(str(s or ""))
 
 
-def render_newsletter(tenant, rm, briefs, base_url):
-    btn = ('<a href="{u}" style="display:inline-block;padding:9px 16px;margin:0 6px 6px 0;border-radius:8px;'
-           'font:600 14px Arial,sans-serif;text-decoration:none;color:{fg};background:{bg};border:1px solid {bd}">{t}</a>')
+def _fmt_day(ts):
+    return time.strftime("%d %b %Y", time.gmtime(ts)) if ts else ""
+
+
+def render_newsletter(tenant, rm, briefs, base_url, style="rich", live_buttons=True):
+    """The RM's intelligence email. style: 'rich' (visual) or 'simple' (plain business).
+    live_buttons=False points the action buttons at the RM inbox (for shareable previews)."""
+    rich = style != "simple"
+    F = "font-family:Arial,Helvetica,sans-serif;"
+    ink, muted, line, accent = "#1a1630", "#5f5a75", "#e6e2f0", "#6236e0"
+    client = (tenant["config"].get("company") or {}).get("name") or tenant["name"]
+
+    def button(href, label, fg, bg, bd):
+        return ('<a href="%s" style="%sdisplay:inline-block;padding:10px 18px;margin:0 8px 8px 0;border-radius:%s;font-size:14px;font-weight:bold;'
+                'text-decoration:none;color:%s;background:%s;border:1px solid %s">%s</a>' % (href, F, "8px" if rich else "4px", fg, bg, bd, label))
+
     cards = []
-    for b in briefs:
-        link = "%s/r/%s" % (base_url, b["token"])
-        srcs = "".join('<li style="margin:2px 0"><a href="%s" style="color:#6236e0">%s</a> <span style="color:#8e89a3">%s, %s%s</span></li>'
-                       % (_e(s["url"]), _e(s["title"]), _e(s.get("publisher")), time.strftime("%d %b %Y", time.gmtime(s["date"])) if s.get("date") else "",
-                          ", verified" if s.get("verified") else "") for s in b.get("sources") or [])
-        people = "".join('<li style="margin:2px 0"><b>%s</b>, %s%s</li>' % (_e(c["name"]), _e(c.get("title")),
-                         (' &middot; <a href="%s" style="color:#6236e0">LinkedIn</a>' % _e(c["profile_url"])) if c.get("profile_url") else "")
-                         for c in b.get("contacts") or [])
-        resurfaced = '<div style="font:600 12px Arial;color:#a86400;margin-bottom:6px">Back from parked</div>' if b.get("resurfaced") else ""
-        cards.append(
-            '<div style="border:1px solid #e6e2f0;border-radius:12px;padding:18px;margin:0 0 16px;background:#fff">%s'
-            '<div style="font:600 12px Arial;color:#6236e0;text-transform:uppercase;letter-spacing:.05em">%s%s &middot; %s</div>'
-            '<div style="font:700 17px Arial;color:#1a1630;margin:6px 0 10px">%s</div>'
-            '<div style="font:14px/1.5 Arial;color:#1a1630"><b>What happened.</b> %s</div>'
-            '<div style="font:14px/1.5 Arial;color:#1a1630;margin-top:6px"><b>Why it matters.</b> %s</div>'
-            '<div style="font:14px/1.5 Arial;color:#1a1630;margin-top:6px"><b>Suggested next step.</b> %s</div>'
-            '%s'
-            '<div style="font:13px Arial;color:#5f5a75;margin-top:10px"><b>Who to talk to</b><ul style="margin:4px 0 0;padding-left:18px">%s</ul></div>'
-            '<div style="font:13px Arial;color:#5f5a75;margin-top:8px"><b>How we know this:</b> %s<ul style="margin:4px 0 0;padding-left:18px">%s</ul></div>'
-            '<div style="margin-top:14px">%s%s%s</div></div>'
-            % (resurfaced, _e(b.get("tier") or ""), (" &middot; score %s" % b["score"]) if b.get("score") is not None else "", _e(b.get("country") or "Global"),
-               _e(b["headline"]), _e(b["what_happened"]), _e(b["why_it_matters"]), _e(b["recommended_action"]),
-               ('<div style="font:13px/1.5 Arial;color:#1a1630;margin-top:8px"><b>First-call questions</b><ol style="margin:4px 0 0;padding-left:18px">%s</ol></div>'
-                % "".join("<li>%s</li>" % _e(q) for q in b["discovery_questions"][:5])) if b.get("discovery_questions") else "",
-               people or "<li>No verified contact yet</li>",
-               _e(b.get("how_we_know")), srcs,
-               btn.format(u=link + "?a=actioned", fg="#fff", bg="#1f8a4c", bd="#1f8a4c", t="&#10003; Accept"),
-               btn.format(u=link + "?a=parked", fg="#a86400", bg="#fdf1dc", bd="#f3d9a6", t="Hold"),
-               btn.format(u=link + "?a=rejected", fg="#c0352b", bg="#fbe6e4", bd="#f1c4bf", t="Reject")))
-    pixel = "".join('<img src="%s/r/%s/o.gif" width="1" height="1" alt="" style="display:none">' % (base_url, b["token"]) for b in briefs)
-    return (
-        '<!doctype html><html><body style="margin:0;background:#f7f6fb;padding:24px 12px">'
-        '<div style="max-width:640px;margin:0 auto">'
-        '<div style="height:4px;border-radius:4px;background:linear-gradient(100deg,#a63bd8,#7b3fe0,#4b3fe6,#1b22cc)"></div>'
-        '<div style="padding:18px 4px"><img src="%s/static/evolvworks-logo.png" alt="EvolvWorks" width="170" style="display:block">'
-        '<div style="font:700 20px Arial;color:#1a1630;margin-top:14px">Validated intelligence for %s</div>'
-        '<div style="font:14px Arial;color:#5f5a75;margin-top:4px">%d item%s for %s. Found by the AI agents, checked by a person. Please respond to each one.</div></div>'
-        '%s'
-        '<div style="font:12px Arial;color:#8e89a3;padding:8px 4px">Your response is recorded in the %s workspace. Reply to this email if anything looks wrong.</div>'
-        '%s</div></body></html>'
-        % (base_url, _e(rm["name"] or rm["email"]), len(briefs), "" if len(briefs) == 1 else "s", _e(tenant["name"]), "".join(cards), _e(tenant["name"]), pixel))
+    for i, b in enumerate(briefs, 1):
+        link = ("%s/r/%s" % (base_url, b["token"])) if (live_buttons and b.get("token")) else base_url + "/#/inbox"
+        tpl = email_template(tenant, b)
+        c = _primary_contact(b) or {}
+        people = "".join(
+            '<tr><td style="%spadding:4px 0;font-size:13px;color:%s"><b>%s</b>, %s%s%s</td></tr>' % (
+                F, ink, _e(p["name"]), _e(p.get("title")),
+                (' &nbsp;<a href="%s" style="color:%s">LinkedIn profile</a>' % (_e(p["profile_url"]), accent)) if p.get("profile_url") else "",
+                (' &nbsp;<a href="mailto:%s" style="color:%s">%s</a>' % (_e(p["email"]), accent, _e(p["email"]))) if p.get("email") else "")
+            for p in (b.get("contacts") or [])) or '<tr><td style="%sfont-size:13px;color:%s">No verified contact yet</td></tr>' % (F, muted)
+        reading = "".join('<li style="margin:3px 0"><a href="%s" style="color:%s">%s</a> <span style="color:%s">(%s, %s)</span></li>'
+                          % (_e(x["url"]), accent, _e(x["title"]), muted, _e(x.get("publisher")), _fmt_day(x.get("date"))) for x in b.get("sources") or [])
+        mailto = "mailto:%s?subject=%s&body=%s" % (_e(c.get("email") or ""), urllib.parse.quote(tpl["subject"]), urllib.parse.quote(tpl["body"]))
+        score = '%s%s' % (_e(b.get("tier") or ""), (" &middot; score %s/100" % b["score"]) if b.get("score") is not None else "")
+        head = ('<div style="%sfont-size:12px;font-weight:bold;color:%s;text-transform:uppercase;letter-spacing:.06em">Opportunity %d &middot; %s &middot; %s</div>'
+                % (F, accent, i, score, _e(b.get("country") or "Singapore")))
+        title = '<div style="%sfont-size:%s;font-weight:bold;color:%s;margin:6px 0 12px;line-height:1.3">%s</div>' % (F, "19px" if rich else "17px", ink, _e(b["headline"]))
+        para = lambda label, text: '<p style="%sfont-size:14px;line-height:1.55;color:%s;margin:0 0 10px"><b>%s</b> %s</p>' % (F, ink, label, _e(text))
+        tpl_box = ('<div style="%sbackground:%s;border:1px solid %s;border-radius:8px;padding:12px 14px;margin:12px 0">'
+                   '<div style="font-size:12px;font-weight:bold;color:%s;text-transform:uppercase;letter-spacing:.05em">Ready-to-use email to %s</div>'
+                   '<div style="font-size:13px;color:%s;margin:6px 0"><b>Subject:</b> %s</div>'
+                   '<div style="font-size:13px;line-height:1.5;color:%s;white-space:pre-wrap">%s</div>'
+                   '<div style="margin-top:8px"><a href="%s" style="color:%s;font-size:13px;font-weight:bold">Open this email in my mail app</a></div></div>'
+                   % (F, "#f7f5ff" if rich else "#fafafa", line, muted, _e(tpl.get("to_name") or "the contact"), ink, _e(tpl["subject"]), ink,
+                      _e(tpl["body"]), mailto, accent))
+        actions = ('<div style="margin-top:14px">%s%s%s</div><div style="%sfont-size:12px;color:%s">Accept lets you choose: EvolvWorks helps with the outreach, or you do it yourself.</div>'
+                   % (button(link + "?a=actioned", "&#10003; Accept", "#ffffff", "#1f8a4c", "#1f8a4c"),
+                      button(link + "?a=parked", "Hold", "#a86400", "#fdf1dc", "#f3d9a6"),
+                      button(link + "?a=rejected", "Reject", "#c0352b", "#fbe6e4", "#f1c4bf"), F, muted))
+        body = (head + title + para("What happened.", b.get("what_happened")) + para("Why it matters.", b.get("why_it_matters"))
+                + para("Suggested next step.", b.get("recommended_action"))
+                + '<div style="%sfont-size:12px;font-weight:bold;color:%s;text-transform:uppercase;letter-spacing:.05em;margin-top:6px">Who to contact</div><table cellpadding="0" cellspacing="0">%s</table>' % (F, muted, people)
+                + tpl_box
+                + '<div style="%sfont-size:12px;font-weight:bold;color:%s;text-transform:uppercase;letter-spacing:.05em">Further reading (verified sources)</div><ul style="%sfont-size:13px;margin:4px 0 0;padding-left:18px">%s</ul>' % (F, muted, F, reading)
+                + '<div style="%sfont-size:12px;color:%s;margin-top:6px">How we know this: %s</div>' % (F, muted, _e(b.get("how_we_know")))
+                + actions)
+        if rich:
+            cards.append('<table width="100%%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid %s;border-radius:12px;margin:0 0 18px"><tr>'
+                         '<td style="width:5px;background:linear-gradient(180deg,#a63bd8,#4b3fe6);border-radius:12px 0 0 12px"></td>'
+                         '<td style="padding:20px 22px">%s</td></tr></table>' % (line, body))
+        else:
+            cards.append('<div style="border-top:2px solid %s;padding:18px 0 8px;margin-top:8px">%s</div>' % (ink if i == 1 else line, body))
+    pixel = "".join('<img src="%s/r/%s/o.gif" width="1" height="1" alt="" style="display:none">' % (base_url, b["token"]) for b in briefs if live_buttons and b.get("token"))
+    n = len(briefs)
+    greeting = rm.get("name") or rm.get("email")
+    intro = ("%d validated opportunit%s for you. Each was found by the EvolvWorks AI agents and checked by the EvolvWorks team "
+             "(sources opened, contacts confirmed) before release. Please choose Accept, Hold or Reject for each." % (n, "y" if n == 1 else "ies"))
+    if rich:
+        header = ('<div style="height:5px;border-radius:5px;background:linear-gradient(100deg,#a63bd8,#7b3fe0,#4b3fe6,#1b22cc)"></div>'
+                  '<table width="100%%" cellpadding="0" cellspacing="0"><tr><td style="padding:20px 4px 6px"><img src="%s/static/evolvworks-logo.png" alt="EvolvWorks" width="170" style="display:block"></td>'
+                  '<td style="padding:20px 4px 6px;text-align:right;%sfont-size:12px;color:%s">%s<br>%s market</td></tr></table>'
+                  '<div style="%sfont-size:22px;font-weight:bold;color:%s;margin:12px 4px 4px">Opportunity intelligence for %s</div>'
+                  '<div style="%sfont-size:14px;line-height:1.5;color:%s;margin:0 4px 18px">%s</div>'
+                  % (base_url, F, muted, _e(client), _e(briefs[0].get("country") if briefs else "Singapore"), F, ink, _e(greeting), F, muted, intro))
+        wrap = '<div style="background:#f7f6fb;padding:24px 12px"><div style="max-width:660px;margin:0 auto">%s%s%s</div></div>'
+    else:
+        header = ('<div style="%sfont-size:13px;color:%s;padding:0 0 6px">EvolvWorks &middot; %s &middot; %s</div>'
+                  '<div style="%sfont-size:20px;font-weight:bold;color:%s;margin:4px 0">Opportunity intelligence for %s</div>'
+                  '<div style="%sfont-size:14px;line-height:1.5;color:%s;margin:0 0 6px">%s</div>'
+                  % (F, muted, _e(client), _date_now(), F, ink, _e(greeting), F, muted, intro))
+        wrap = '<div style="background:#ffffff;padding:24px 16px"><div style="max-width:640px;margin:0 auto">%s%s%s</div></div>'
+    footer = ('<div style="%sfont-size:12px;line-height:1.5;color:#8e89a3;padding:14px 4px">Your responses are recorded in the %s workspace and shown to management in the intelligence tracker. '
+              'Confidential: prepared for %s only. Reply to this email if anything looks wrong.</div>%s' % (F, _e(tenant["name"]), _e(client), pixel))
+    return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Opportunity intelligence</title></head><body style="margin:0">' + (wrap % (header, "".join(cards), footer)) + "</body></html>"
+
+
+def _date_now():
+    return time.strftime("%d %b %Y")
 
 
 def send_newsletters(tenant, user, base_url, rm_user_id=None):
@@ -326,7 +483,7 @@ def send_newsletters(tenant, user, base_url, rm_user_id=None):
     results = []
     for uid, items in by_rm.items():
         rm = _user(uid)
-        body = render_newsletter(tenant, rm, items, base_url.rstrip("/"))
+        body = render_newsletter(tenant, rm, items, base_url.rstrip("/"), style=tenant["config"].get("email_style", "rich"))
         subject = "%d validated intelligence item%s for you: %s" % (len(items), "" if len(items) == 1 else "s", tenant["name"])
         sent, error = False, None
         if smtp_configured():
@@ -361,21 +518,36 @@ def send_newsletters(tenant, user, base_url, rm_user_id=None):
 
 # ------------------------------------------------------------------ management tracking
 
-def tracker(tenant, country=None):
+def tracker(tenant, country=None, rm_user_id=None):
+    """Management view of what happened to each opportunity. rm_user_id limits it to one RM (RM-specific access)."""
     tid = tenant["id"]
     ids = E.account_ids_for(tid, country)
     briefs = [b for b in db.find(tid, "brief", limit=5000) if E.in_market(b, ids)]
-    stages = ["draft", "released", "delivered", "actioned", "parked", "rejected"]
-    counts = {s: sum(1 for b in briefs if b["status"] == s) for s in stages}
+    if rm_user_id:
+        briefs = [b for b in briefs if b.get("rm_user_id") == rm_user_id]
+    accounts = {a["id"]: a for a in db.find(tid, "account", limit=5000)}
+    stages = ["draft", "withheld", "released", "delivered", "actioned", "parked", "rejected"]
+    counts = {k: sum(1 for b in briefs if b["status"] == k) for k in stages}
     counts["opened"] = sum(1 for b in briefs if b.get("opened_at"))
+    counts["outreach_evolvworks"] = sum(1 for b in briefs if (b.get("outreach") or {}).get("mode") == "evolvworks")
+    counts["outreach_self"] = sum(1 for b in briefs if (b.get("outreach") or {}).get("mode") == "self")
+    confirmations = {}
+    for b in briefs:
+        r = b.get("response") or {}
+        if r.get("confirmation_label"):
+            confirmations[r["confirmation_label"]] = confirmations.get(r["confirmation_label"], 0) + 1
     rms = {}
     for b in briefs:
-        if not b.get("rm_user_id") or b["status"] == "draft":
+        if not b.get("rm_user_id") or b["status"] in ("draft", "withheld"):
             continue
         r = rms.setdefault(b["rm_user_id"], {"rm": b.get("rm_name") or b.get("rm_email"), "email": b.get("rm_email"), "received": 0,
-                                             "opened": 0, "actioned": 0, "parked": 0, "rejected": 0, "awaiting": 0, "_times": []})
+                                             "opened": 0, "actioned": 0, "parked": 0, "rejected": 0, "awaiting": 0,
+                                             "outreach_evolvworks": 0, "outreach_self": 0, "_times": []})
         r["received"] += 1
         r["opened"] += 1 if b.get("opened_at") else 0
+        mode = (b.get("outreach") or {}).get("mode")
+        if mode:
+            r["outreach_" + mode] += 1
         if b["status"] in ("actioned", "parked", "rejected"):
             r[b["status"]] += 1
             if b.get("response") and b.get("released_at"):
@@ -392,7 +564,14 @@ def tracker(tenant, country=None):
         if b["status"] == "rejected" and b.get("response"):
             k = b["response"].get("reason_label", "Other")
             reasons[k] = reasons.get(k, 0) + 1
-    return {"counts": counts, "rms": list(rms.values()), "reject_reasons": reasons, "smtp": smtp_configured(),
-            "items": [{k: b.get(k) for k in ("id", "headline", "account_name", "account_id", "country", "status", "rm_email", "rm_name", "reviewer",
-                                             "released_at", "delivered_at", "opened_at", "response", "history", "park_until", "tier", "score")}
-                      for b in sorted(briefs, key=lambda x: -(x.get("updated_at") or 0))]}
+    items = []
+    for b in sorted(briefs, key=lambda x: -(x.get("updated_at") or 0)):
+        a = accounts.get(b.get("account_id")) or {}
+        sc = a.get("score") or {}
+        c = _primary_contact(b) or {}
+        items.append({k: b.get(k) for k in ("id", "headline", "account_name", "account_id", "country", "status", "rm_email", "rm_name", "reviewer",
+                                             "released_at", "delivered_at", "opened_at", "response", "history", "park_until", "outreach", "links_broken")}
+                     | {"score": sc.get("total", b.get("score")), "tier": sc.get("tier", b.get("tier")), "contact": c.get("name"), "contact_title": c.get("title"),
+                        "score_reasons": [x["label"] + ": " + x["reason"] for x in (sc.get("breakdown") or [])[:4]]})
+    return {"counts": counts, "rms": list(rms.values()), "reject_reasons": reasons, "confirmations": confirmations,
+            "smtp": smtp_configured(), "items": items, "rm_view": bool(rm_user_id)}

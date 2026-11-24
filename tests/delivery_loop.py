@@ -42,7 +42,7 @@ html = urllib.request.urlopen(urllib.request.Request(BASE + "/api/newsletters/%s
 tok = b["token"]
 page = urllib.request.urlopen(BASE + "/r/%s?a=actioned" % tok).read().decode()
 assert "Confirm response" in page and "Accept" in page
-data = urllib.parse.urlencode({"action": "actioned", "note": "Calling them Monday"}).encode()
+data = urllib.parse.urlencode({"action": "actioned", "confirmation": "followup", "outreach": "evolvworks", "note": "Calling them Monday"}).encode()
 done = urllib.request.urlopen(urllib.request.Request(BASE + "/r/" + tok, data=data)).read().decode()
 assert "Recorded: Accepted" in done, done[:300]
 b = call("GET", "/api/records/brief/" + b["id"])

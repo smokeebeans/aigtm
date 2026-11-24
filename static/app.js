@@ -289,7 +289,7 @@ PAGES.dashboard = async () => {
     <div class="grid g4" style="margin-bottom:12px">
       <div class="card kpi"><div class="l">Intelligence released to RMs</div><div class="v">${m.rm.released}</div><div class="small faint">${m.rm.awaiting} awaiting a response</div></div>
       <div class="card kpi"><div class="l">RM accepted</div><div class="v" style="color:var(--ok)">${m.rm.actioned}</div><div class="small faint"><a href="#/tracker">Intelligence tracker →</a></div></div>
-      <div class="card kpi"><div class="l">On hold · Rejected</div><div class="v">${m.rm.parked} · ${m.rm.rejected}</div></div>
+      <div class="card kpi"><div class="l">On hold · Rejected</div><div class="v">${m.rm.parked} · ${m.rm.rejected}</div><div class="small faint">${m.rm.outreach_evolvworks || 0} EvolvWorks outreach · ${m.rm.outreach_self || 0} RM outreach</div></div>
       <div class="card kpi"><div class="l">RM response rate</div><div class="v">${m.rm.response_rate == null ? "—" : m.rm.response_rate + "%"}</div><div class="small faint">updates live</div></div>
     </div>
     <div class="grid g2">
@@ -637,13 +637,16 @@ function updateWeightSum() {
 PAGES.outreach = async () => {
   const seqs = await records("sequence", { limit: 500 });
   const order = { pending_approval: 0, approved: 1, active: 2, completed: 3 };
-  seqs.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || b.created_at - a.created_at);
+  seqs.sort((a, b) => ((b.outreach_mode === "evolvworks") - (a.outreach_mode === "evolvworks")) || (order[a.status] ?? 9) - (order[b.status] ?? 9) || b.created_at - a.created_at);
+  const requested = seqs.filter((q) => q.outreach_mode === "evolvworks").length;
   return head("AI outreach engine", "Personalised sequences built from verified signals. A person approves every message before it is sent.") +
+    (requested ? `<div class="banner info"><b>${requested}</b> RM request${requested === 1 ? "" : "s"} for EvolvWorks outreach: shown first below. Approve the messages, send, and log replies; the tracker updates automatically.</div>` : "") +
     `<div class="banner info">Workflow: draft (AI) → edit → <b>approve</b> (admin or owner) → send from your email or LinkedIn tool → mark sent → log replies. Unapproved messages cannot be marked as sent.</div>` +
     (seqs.length ? seqs.map((q) => `<div class="card"><div class="row between"><div><h2 style="margin:0">${esc(q.contact_name)} · <a href="#/account/${q.account_id}">${esc(q.account_name)}</a></h2>
         <div class="small muted">Built on ${ext(q.signal_url, "this signal")} · ${esc(q.kind)} · drafted by ${esc(q.generated_by)} ${q.angle ? "· angle: " + esc(q.angle) : ""}</div>
         <div class="small muted">Channel rule: ${esc(q.channel_rule.region || "Default")}: email ${q.channel_rule.email_allowed ? "allowed" : "<b>not allowed</b>"}, LinkedIn ${q.channel_rule.linkedin_allowed ? "allowed" : "not allowed"}</div></div>
-        ${P(q.status === "pending_approval" ? "warn" : q.status === "approved" ? "ok" : "acc", q.status.replace("_", " "))}</div>
+        <div class="row">${q.outreach_mode ? P(q.outreach_mode === "evolvworks" ? "acc" : "info", q.outreach_mode === "evolvworks" ? "RM requested EvolvWorks outreach" : "RM doing outreach") : ""}${q.execution_status ? `<span class="small faint">${esc(q.execution_status)}${q.requested_by ? " · " + esc(q.requested_by) + " " + ago(q.requested_at) : ""}</span>` : ""}
+        ${P(q.status === "pending_approval" ? "warn" : q.status === "approved" ? "ok" : "acc", q.status.replace("_", " "))}</div></div>
       ${q.steps.map((s) => `<div class="sep"></div><div class="row between"><div class="row"><b>Step ${s.n}</b> ${P("line", "Day " + s.day)} ${P("info", s.channel)} ${P(s.status === "sent" ? "ok" : s.status === "approved" ? "acc" : "warn", s.status)}
           ${s.checks && !s.checks.references_account_or_signal ? P("bad", "does not mention the account or signal") : ""}</div><span class="small faint">${esc(s.purpose)}</span></div>
         ${s.status === "sent" ? `<div class="msg" style="margin-top:6px">${s.subject ? "<b>" + esc(s.subject) + "</b>\n\n" : ""}${esc(s.body)}</div>` :
@@ -730,10 +733,21 @@ PAGES.approvals = async () => {
       <div class="card kpi"><div class="l">Handover cards</div><div class="v">${q.handovers.length}</div></div>
       <div class="card kpi"><div class="l">Content pieces</div><div class="v">${q.content.length}</div></div></div>
     ${q.unverified_signals.length || q.unverified_contacts.length ? `<div class="banner">${q.unverified_signals.length} signal(s) and ${q.unverified_contacts.length} contact(s) are not verified yet. <a href="#/signals">Signals</a> · <a href="#/people">Decision makers</a></div>` : `<div class="banner info">Every signal and decision maker in this market is verified by a person.</div>`}` +
-    sec("1. Intelligence briefs → RM", q.briefs.length, "Approve to release the brief to the account's relationship manager (RM inbox, and email once it is set up).",
-      q.briefs.length ? `<table><tr><th>Intelligence</th><th>Evidence</th><th>RM</th><th></th></tr>${q.briefs.map((b) => `<tr><td><b>${esc(b.account_name)}</b> ${tierPill(b.tier)}<div class="small">${esc(b.headline)}</div></td>
-        <td class="small">${b.sources.filter((x) => x.verified).length}/${b.sources.length} sources verified<br>${b.contacts.length} verified contact(s)</td><td class="small">${esc(rmName(b.rm_user_id))}</td>
-        <td><div class="row">${can("approve") ? `<button class="btn sm ok" data-act="approvebrief" data-id="${b.id}" data-rm="${esc(b.rm_user_id || "")}">✓ Approve &amp; release</button>` : ""}<a class="btn sm" href="#/review">Review / edit</a></div></td></tr>`).join("")}</table>` : '<p class="muted small">Nothing waiting.</p>') +
+    `<div class="flow" style="margin:0 0 14px">${["Stage 1 · EvolvWorks review: score, open every link, check contacts", "Release to RM (or don’t push)", "Stage 2 · RM decides: Accept · Hold · Reject", "Outreach: EvolvWorks helps, or RM does it"].map((x, i) => `<div class="step" style="${i === 0 ? "border-color:var(--accent)" : ""}"><div class="l">${i === 0 ? "You are here" : "Then"}</div><div style="font-weight:600;font-size:13px">${x}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>` +
+    sec("1. Intelligence briefs → RM (stage 1: EvolvWorks quality check)", q.briefs.length, "Ranked by score. Check the score and its reasons, open every source link (Check links), then release to the RM or hold it back. This is EvolvWorks quality control, separate from the RM's business decision.",
+      (q.briefs.length ? q.briefs.map((b) => `<div style="border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px">
+        <div class="row between"><div><b>${esc(b.account_name)}</b> <span class="small muted">· ${esc(b.headline)}</span></div><div class="row">${tierPill(b.tier)}<span class="pill acc">Score ${b.score ?? "—"}/100</span></div></div>
+        ${b.gate ? `<div class="small" style="color:var(--warn);margin-top:4px">${esc(b.gate)}</div>` : ""}
+        <div class="grid g2 small" style="margin-top:8px">
+          <div><b>Why this score</b>${(b.score_breakdown || []).map((x) => `<div class="muted">${esc(x.label)}: <b>${x.points}</b> · ${esc(x.reason)}</div>`).join("")}</div>
+          <div><b>Sources</b> ${b.links_checked_at ? `<span class="faint">(checked ${ago(b.links_checked_at)} by ${esc(b.links_checked_by || "")})</span>` : `<span class="faint">(links not checked yet)</span>`}
+            ${(b.sources || []).map((x) => `<div>${x.link_status === "ok" ? "✅" : x.link_status === "broken" ? "❌" : x.link_status ? "⚠️" : "•"} ${ext(x.url, x.title)} ${x.link_status && x.link_status !== "ok" ? `<span class="faint">${esc(x.link_status)}</span>` : ""}</div>`).join("")}
+            <div style="margin-top:4px"><b>Contacts:</b> ${(b.contacts || []).map((c) => esc(c.name) + (c.profile_url ? " (LinkedIn ✓)" : "")).join(", ") || "none"}</div></div></div>
+        ${can("approve") ? `<div class="row" style="margin-top:10px"><button class="btn sm" data-act="checklinks" data-id="${b.id}">Check links</button>
+          <button class="btn sm ok" data-act="approvebrief" data-id="${b.id}" data-rm="${esc(b.rm_user_id || "")}" ${b.links_broken ? 'title="Some links are broken: fix or accept the risk"' : ""}>✓ Approve &amp; release to ${esc(rmName(b.rm_user_id))}</button>
+          <button class="btn sm bad" data-act="withhold" data-id="${b.id}">Don’t push</button><a class="btn sm" href="#/review">Edit text</a></div>` : ""}</div>`).join("") : '<p class="muted small">Nothing waiting.</p>') +
+      `<div class="row" style="margin-top:6px"><span class="small muted">Email the RM will receive:</span><a class="btn sm" href="/api/newsletters/preview?style=rich${cq("&")}" target="_blank" rel="noopener">Preview · rich design ↗</a><a class="btn sm" href="/api/newsletters/preview?style=simple${cq("&")}" target="_blank" rel="noopener">Preview · simple design ↗</a></div>` +
+      (q.withheld.length ? `<details style="margin-top:8px"><summary>${q.withheld.length} held back (not pushed to the RM)</summary>${q.withheld.map((b) => `<div class="small" style="padding:4px 0"><b>${esc(b.account_name)}</b>: ${esc(b.withheld_note || "")} ${can("approve") ? `<button class="btn sm" data-act="approvebrief" data-id="${b.id}" data-rm="${esc(b.rm_user_id || "")}">Release anyway</button>` : ""}</div>`).join("")}</details>` : "")) +
     sec("2. Outreach messages → prospects", q.messages.length, "Approve each message before it can be sent. Edits are made on the Outreach page and need approval again.",
       q.messages.length ? `<table><tr><th>To</th><th>Step</th><th>Message</th><th></th></tr>${q.messages.slice(0, 40).map((m) => `<tr><td><b>${esc(m.contact_name)}</b><div class="small muted">${esc(m.account_name)}</div></td><td class="small">${m.n} · ${esc(m.channel)}</td>
         <td class="small">${m.subject ? `<b>${esc(m.subject)}</b><br>` : ""}${esc(m.body.slice(0, 160))}${m.body.length > 160 ? "…" : ""}</td>
@@ -793,58 +807,92 @@ PAGES.review = async () => {
 };
 
 PAGES.inbox = async () => {
-  const [briefs, mem] = await Promise.all([records("brief", { limit: 1000 }), api("/api/delivery/members")]);
-  S.cache.rejectReasons = mem.reject_reasons;
   const f = S.filters.inbox || (S.filters.inbox = { who: can("approve") ? "all" : "me", st: "open" });
-  let items = briefs.filter((b) => b.status !== "draft");
-  if (f.who === "me") items = items.filter((b) => b.rm_user_id === S.me.user.id);
+  const r = await api("/api/inbox" + cq("?") + (f.who === "me" ? (S.country ? "&" : "?") + "mine=1" : ""));
+  S.cache.rejectReasons = r.reject_reasons; S.cache.confirmations = r.confirmations; S.cache.outreachModes = r.outreach_modes;
+  let items = r.items;
   if (f.st === "open") items = items.filter((b) => ["released", "delivered"].includes(b.status));
   else if (f.st) items = items.filter((b) => b.status === f.st);
+  items.sort((a, b) => (b.score || 0) - (a.score || 0));
   const nl = await records("newsletter", { limit: 5 });
-  return head("RM inbox", "Validated intelligence for relationship managers. Each item needs one response: Accept, Hold, or Reject.",
-    `<select id="fi_who" style="width:auto">${can("approve") ? `<option value="all" ${f.who === "all" ? "selected" : ""}>All RMs</option>` : ""}<option value="me" ${f.who === "me" ? "selected" : ""}>Assigned to me</option></select>
-     <select id="fi_st" style="width:auto">${[["open", "Awaiting response"], ["actioned", "Actioned"], ["parked", "Parked"], ["rejected", "Rejected"], ["", "All"]].map(([v, l]) => `<option value="${v}" ${f.st === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-     ${nl.length ? `<a class="btn" href="/api/newsletters/${nl[0].id}/html" target="_blank" rel="noopener">View latest newsletter ↗</a>` : ""}`) +
-    (items.length ? items.map((b) => `<div class="card">${briefHead(b)}
-      <div class="small faint" style="margin-top:4px">For ${esc(b.rm_name || b.rm_email)} · released by ${esc(b.reviewer)} ${ago(b.released_at)}${b.opened_at ? " · opened " + ago(b.opened_at) : ""}${b.resurfaced ? " · back from parked" : ""}</div>
-      ${briefBody(b)}
-      ${b.response ? `<div class="banner ${b.status === "actioned" ? "info" : ""}" style="margin:10px 0 0">${ACT_LABEL[b.response.action]} by ${esc(b.response.by)} via ${esc(b.response.via)} ${ago(b.response.at)}${b.response.reason_label ? " · " + esc(b.response.reason_label) : ""}${b.response.park_until ? " · until " + fmtDate(b.response.park_until) : ""}${b.response.note ? ": " + esc(b.response.note) : ""}</div>` : ""}
-      ${(b.rm_user_id === S.me.user.id || can("approve")) ? `<div class="row" style="margin-top:12px">
-        <button class="btn ok" data-act="rmrespond" data-id="${b.id}" data-v="actioned">✓ Accept</button>
-        <button class="btn" data-act="rmrespond" data-id="${b.id}" data-v="parked">Hold</button>
-        <button class="btn bad" data-act="rmrespond" data-id="${b.id}" data-v="rejected">Reject</button></div>` : ""}
-    </div>`).join("") : emptyCard("Inbox clear", f.st === "open" ? "No intelligence is waiting for a response." : "Nothing matches this filter."));
+  return head("RM inbox", "What the relationship manager reads: the opportunity, why it matters, who to contact, a ready-to-use email, and three actions.",
+    `${r.rm_view ? "" : `<select id="fi_who" style="width:auto"><option value="all" ${f.who === "all" ? "selected" : ""}>All RMs (EvolvWorks view)</option><option value="me" ${f.who === "me" ? "selected" : ""}>Assigned to me (RM view)</option></select>`}
+     <select id="fi_st" style="width:auto">${[["open", "Waiting for my decision"], ["actioned", "Accepted"], ["parked", "On hold"], ["rejected", "Rejected"], ["", "All"]].map(([v, l]) => `<option value="${v}" ${f.st === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+     <a class="btn" href="/api/newsletters/preview?style=rich${cq("&")}" target="_blank" rel="noopener">Email preview ↗</a>`) +
+    `<div class="flow" style="margin-bottom:14px">${["EvolvWorks team checked & released", "You read it here or by email", "Accept · Hold · Reject", "If accepted: EvolvWorks helps with outreach, or you do it", "Tracked for management"].map((x, i) => `<div class="step"><div class="l">Step ${i + 1}</div><div style="font-weight:600;font-size:13px">${x}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>` +
+    (items.length ? items.map((b) => inboxCard(b)).join("") : emptyCard("Nothing waiting", f.st === "open" ? "No opportunities are waiting for your decision." : "Nothing matches this filter."));
 };
+function inboxCard(b) {
+  const t = b.email_template || {}, c = (b.contacts || [])[0] || {};
+  const mailto = `mailto:${encodeURIComponent(t.email || "")}?subject=${encodeURIComponent(t.subject || "")}&body=${encodeURIComponent(t.body || "")}`;
+  const resp = b.response;
+  return `<div class="card">
+    <div class="row between"><div><div class="small muted">${esc(b.account_name)} · ${P("line", b.country || "Singapore")} · released ${ago(b.released_at)} by ${esc(b.reviewer || "")}${b.opened_at ? " · opened " + ago(b.opened_at) : ""}${b.resurfaced ? " · back from hold" : ""}</div>
+      <h2 style="margin:4px 0 0">${esc(b.headline)}</h2></div>
+      <div class="row">${tierPill(b.tier)}<span class="pill acc">Score ${b.score ?? "—"}/100</span>${briefPill(b.status)}</div></div>
+    ${(b.score_breakdown || []).length ? `<details style="margin-top:6px"><summary>Why this score</summary><table class="breakdown">${b.score_breakdown.map((x) => `<tr><td class="small"><b>${esc(x.label)}</b> <span class="faint">(${x.weight}%)</span><div class="muted">${esc(x.reason)}</div></td><td class="num small">${x.points}</td></tr>`).join("")}</table></details>` : ""}
+    <div class="grid g2" style="margin-top:12px">
+      <div class="small">
+        <div class="facts"><div class="tag-fact">The opportunity</div>${esc(b.what_happened)}</div>
+        <div class="infer" style="margin-top:8px"><div class="tag-inf">Why it matters · next step</div>${esc(b.why_it_matters)}<div style="margin-top:4px"><b>Next:</b> ${esc(b.recommended_action)}</div></div>
+        <div style="margin-top:10px"><b>Further reading</b>${(b.sources || []).map((x) => `<div>• ${ext(x.url, x.title)} <span class="faint">${esc(x.publisher)}, ${fmtDate(x.date)}</span>${x.link_status && x.link_status !== "ok" ? " " + P(x.link_status === "broken" ? "bad" : "warn", x.link_status) : ""}</div>`).join("")}</div>
+        <div class="faint" style="margin-top:6px">How we know this: ${esc(b.how_we_know)}</div>
+      </div>
+      <div class="small">
+        <div class="card" style="padding:12px;background:var(--panel-2)"><div class="tag-fact" style="color:var(--accent)">Who to contact</div>
+          ${(b.contacts || []).map((p, i) => `<div style="margin-top:6px"><b style="font-size:14px">${esc(p.name)}</b> ${i === 0 ? P("acc", "primary") : ""} ${P("ok", "verified")}<div class="muted">${esc(p.title)}</div>
+            <div class="row" style="margin-top:4px">${p.profile_url ? `<a class="btn sm" href="${esc(p.profile_url)}" target="_blank" rel="noopener">LinkedIn profile ↗</a>` : `<span class="faint">LinkedIn not confirmed</span>`}
+            ${p.email ? `<a class="btn sm" href="mailto:${esc(p.email)}">${esc(p.email)}</a>` : `<span class="faint">verified email pending</span>`}</div></div>`).join("") || '<span class="faint">No verified contact yet</span>'}</div>
+        <div class="card" style="padding:12px;margin-top:8px"><div class="tag-inf">Ready-to-use email${t.from_sequence ? " (from the approved sequence)" : ""}</div>
+          <div style="margin:6px 0"><b>To:</b> ${esc(t.to_name || "")}${t.to_title ? ", " + esc(t.to_title) : ""}</div>
+          <div><b>Subject:</b> ${esc(t.subject || "")}</div><div class="msg" style="margin-top:6px">${esc(t.body || "")}</div>
+          <div class="row" style="margin-top:8px"><a class="btn sm primary" href="${mailto}">Open in my email</a><button class="btn sm" data-act="copytpl" data-id="${b.id}">Copy email</button></div></div>
+      </div></div>
+    ${resp ? `<div class="banner ${b.status === "actioned" ? "info" : ""}" style="margin:12px 0 0"><b>${ACT_LABEL[resp.action]}</b> by ${esc(resp.by)} via ${esc(resp.via)} ${ago(resp.at)}${resp.confirmation_label ? " · " + esc(resp.confirmation_label) : ""}${resp.outreach_label ? " · " + esc(resp.outreach_label) : ""}${resp.reason_label ? " · " + esc(resp.reason_label) : ""}${resp.park_until ? " · until " + fmtDate(resp.park_until) : ""}${resp.note ? ": " + esc(resp.note) : ""}${b.outreach && b.outreach.mode === "evolvworks" ? ` · <a href="#/outreach">see outreach</a>` : ""}</div>` : ""}
+    ${(b.rm_user_id === S.me.user.id || can("approve")) ? `<div class="row" style="margin-top:12px">
+      <button class="btn ok" data-act="rmrespond" data-id="${b.id}" data-v="actioned">✓ Accept</button>
+      <button class="btn" data-act="rmrespond" data-id="${b.id}" data-v="parked">Hold</button>
+      <button class="btn bad" data-act="rmrespond" data-id="${b.id}" data-v="rejected">Reject</button>
+      <span class="small faint">One click: no note needed unless you want to add one.</span></div>` : ""}
+  </div>`;
+}
 AFTER.inbox = () => {
-  document.getElementById("fi_who").onchange = (e) => { S.filters.inbox.who = e.target.value; render(); };
+  const w = document.getElementById("fi_who"); if (w) w.onchange = (e) => { S.filters.inbox.who = e.target.value; render(); };
   document.getElementById("fi_st").onchange = (e) => { S.filters.inbox.st = e.target.value; render(); };
 };
 const ACT_LABEL = { actioned: "✓ Accepted", parked: "On hold", rejected: "Rejected" };
 
 PAGES.tracker = async () => {
-  const t = await api("/api/tracker" + cq("?"));
-  const c = t.counts, sent = c.released + c.delivered + c.actioned + c.parked + c.rejected;
-  const done = c.actioned + c.parked + c.rejected;
-  const f = S.filters.tracker || (S.filters.tracker = { country: "" });
-  const countries = [...new Set(t.items.map((i) => i.country || "Global"))];
-  const items = f.country ? t.items.filter((i) => (i.country || "Global") === f.country) : t.items;
-  return head("Intelligence tracker", "What happened to every piece of intelligence after release: who received it, whether they opened it, and how they responded.",
-    `<select id="ft_c" style="width:auto"><option value="">All countries</option>${countries.map((x) => `<option ${f.country === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>`) +
-    flowStrip() +
-    `<div class="grid g5" style="margin-bottom:12px">
-      <div class="card kpi"><div class="l">Awaiting review</div><div class="v">${c.draft}</div></div>
-      <div class="card kpi"><div class="l">Released to RMs</div><div class="v">${sent}</div><div class="small faint">${c.opened} opened</div></div>
-      <div class="card kpi"><div class="l">Accepted</div><div class="v" style="color:var(--ok)">${c.actioned}</div></div>
+  const f = S.filters.tracker || (S.filters.tracker = { view: "all", st: "" });
+  const t = await api("/api/tracker" + cq("?") + (f.view === "me" ? (S.country ? "&" : "?") + "rm=me" : ""));
+  const c = t.counts, shared = c.released + c.delivered + c.actioned + c.parked + c.rejected, decided = c.actioned + c.parked + c.rejected;
+  let items = t.items; if (f.st) items = items.filter((i) => i.status === f.st);
+  const outPill = (o) => !o ? "" : P(o.mode === "evolvworks" ? "acc" : "info", o.mode === "evolvworks" ? "EvolvWorks outreach" : "RM doing outreach");
+  return head("Intelligence tracker", t.rm_view ? "Your opportunities: what you received and what you did with them." : "Accountability view: what was shared with each RM, what they decided, and what happened next.",
+    `${S.me.tenant.role === "sales" ? "" : `<select id="ft_v" style="width:auto"><option value="all" ${f.view === "all" ? "selected" : ""}>Whole pipeline (EvolvWorks internal)</option><option value="me" ${f.view === "me" ? "selected" : ""}>My opportunities (RM view)</option></select>`}
+     <select id="ft_s" style="width:auto"><option value="">All statuses</option>${Object.entries(BRIEF_STATUS).map(([k, v]) => `<option value="${k}" ${f.st === k ? "selected" : ""}>${v[1]}</option>`).join("")}<option value="withheld" ${f.st === "withheld" ? "selected" : ""}>Not pushed</option></select>`) +
+    `<div class="grid g4" style="margin-bottom:12px">
+      <div class="card kpi"><div class="l">Shared with RMs</div><div class="v">${shared}</div><div class="small faint">${c.opened} opened · ${shared - decided} waiting for a decision</div></div>
+      <div class="card kpi"><div class="l">Accepted</div><div class="v" style="color:var(--ok)">${c.actioned}</div><div class="small faint">${Object.entries(t.confirmations).map(([k, v]) => esc(k) + ": " + v).join(" · ") || "—"}</div></div>
       <div class="card kpi"><div class="l">On hold</div><div class="v" style="color:var(--warn)">${c.parked}</div></div>
       <div class="card kpi"><div class="l">Rejected</div><div class="v" style="color:var(--bad)">${c.rejected}</div><div class="small faint">${Object.entries(t.reject_reasons).map(([k, v]) => esc(k) + ": " + v).join(" · ")}</div></div></div>
-    <div class="card tablewrap" style="margin-bottom:12px"><h2>By relationship manager</h2>${t.rms.length ? `<table><tr><th>RM</th><th class="num">Received</th><th class="num">Opened</th><th class="num">Accepted</th><th class="num">On hold</th><th class="num">Rejected</th><th class="num">Awaiting</th><th class="num">Response rate</th><th class="num">Avg response</th></tr>
-      ${t.rms.map((r) => `<tr><td><b>${esc(r.rm)}</b><div class="small faint">${esc(r.email)}</div></td><td class="num">${r.received}</td><td class="num">${r.opened}</td><td class="num">${r.actioned}</td><td class="num">${r.parked}</td><td class="num">${r.rejected}</td><td class="num">${r.awaiting}</td><td class="num">${r.response_rate}%</td><td class="num">${r.avg_response_hours == null ? "—" : r.avg_response_hours + " h"}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing released yet.</p>'}
-      <p class="small muted" style="margin-top:8px">${sent ? `Overall response rate: <b>${Math.round(100 * done / sent)}%</b> of released intelligence has an RM decision.` : ""}</p></div>
-    <div class="card tablewrap"><h2>Every item</h2>${items.length ? `<table><tr><th>Intelligence</th><th>Country</th><th>RM</th><th>Status</th><th>Journey</th></tr>
-      ${items.map((i) => `<tr><td><a href="#/account/${i.account_id}"><b>${esc(i.account_name)}</b></a><div class="small muted">${esc(i.headline)}</div></td><td>${P("line", i.country || "Global")}</td><td class="small">${esc(i.rm_name || i.rm_email || "—")}</td><td>${briefPill(i.status)}${i.response && i.response.reason_label ? `<div class="small faint">${esc(i.response.reason_label)}</div>` : ""}</td>
-        <td class="small"><details><summary>${(i.history || []).length} events</summary>${(i.history || []).map((h) => `<div>${new Date(h.at * 1000).toLocaleString()} · <b>${esc(h.event)}</b> · ${esc(h.by)}${h.note ? " · " + esc(h.note) : ""}</div>`).join("")}</details></td></tr>`).join("")}</table>` : '<p class="muted">No intelligence prepared yet.</p>'}</div>`;
+    <div class="grid g4" style="margin-bottom:12px">
+      <div class="card kpi"><div class="l">Outreach: EvolvWorks helping</div><div class="v">${c.outreach_evolvworks}</div><div class="small faint"><a href="#/outreach">Outreach queue →</a></div></div>
+      <div class="card kpi"><div class="l">Outreach: RM doing it</div><div class="v">${c.outreach_self}</div></div>
+      <div class="card kpi"><div class="l">Awaiting EvolvWorks review</div><div class="v">${c.draft}</div><div class="small faint"><a href="#/approvals">Human approval →</a></div></div>
+      <div class="card kpi"><div class="l">Not pushed (held back)</div><div class="v">${c.withheld}</div></div></div>
+    <div class="card tablewrap" style="margin-bottom:12px"><h2>By relationship manager</h2>${t.rms.length ? `<table><tr><th>RM</th><th class="num">Shared</th><th class="num">Opened</th><th class="num">Accepted</th><th class="num">On hold</th><th class="num">Rejected</th><th class="num">Waiting</th><th class="num">EvolvWorks outreach</th><th class="num">RM outreach</th><th class="num">Response rate</th><th class="num">Avg response</th></tr>
+      ${t.rms.map((r) => `<tr><td><b>${esc(r.rm)}</b><div class="small faint">${esc(r.email)}</div></td><td class="num">${r.received}</td><td class="num">${r.opened}</td><td class="num">${r.actioned}</td><td class="num">${r.parked}</td><td class="num">${r.rejected}</td><td class="num">${r.awaiting}</td><td class="num">${r.outreach_evolvworks}</td><td class="num">${r.outreach_self}</td><td class="num">${r.response_rate}%</td><td class="num">${r.avg_response_hours == null ? "—" : r.avg_response_hours + " h"}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing shared yet.</p>'}</div>
+    <div class="card tablewrap"><h2>${t.rm_view ? "My opportunities" : "Pipeline (internal view)"}</h2>${items.length ? `<table><tr><th>Company · prospect</th><th class="num">Score</th><th>Status</th><th>RM</th><th>RM decision</th><th>Outreach</th><th>Journey</th></tr>
+      ${items.map((i) => `<tr><td><a href="#/account/${i.account_id}"><b>${esc(i.account_name)}</b></a><div class="small muted">${esc(i.contact || "")}${i.contact_title ? ", " + esc(i.contact_title) : ""}</div><div class="small faint">${esc((i.headline || "").slice(0, 90))}</div></td>
+        <td class="num">${tierPill(i.tier)}<div><b>${i.score ?? "—"}</b></div>${(i.score_reasons || []).length ? `<details class="small"><summary>why</summary>${i.score_reasons.map((x) => `<div class="faint" style="text-align:left">${esc(x)}</div>`).join("")}</details>` : ""}</td>
+        <td>${i.status === "withheld" ? P("", "Not pushed") : briefPill(i.status)}${i.links_broken ? `<div class="small" style="color:var(--bad)">${i.links_broken} broken link(s)</div>` : ""}</td>
+        <td class="small">${esc(i.rm_name || i.rm_email || "—")}</td>
+        <td class="small">${i.response ? `${esc(i.response.confirmation_label || i.response.reason_label || "")}${i.response.park_until ? "until " + fmtDate(i.response.park_until) : ""}${i.response.note ? `<div class="faint">“${esc(i.response.note)}”</div>` : ""}<div class="faint">${ago(i.response.at)} via ${esc(i.response.via)}</div>` : "—"}</td>
+        <td>${outPill(i.outreach)}</td>
+        <td class="small"><details><summary>${(i.history || []).length} events</summary>${(i.history || []).map((h) => `<div>${new Date(h.at * 1000).toLocaleString()} · <b>${esc(h.event)}</b> · ${esc(h.by)}${h.note ? " · " + esc(h.note) : ""}</div>`).join("")}</details></td></tr>`).join("")}</table>` : '<p class="muted">Nothing here yet.</p>'}</div>`;
 };
-AFTER.tracker = () => { document.getElementById("ft_c").onchange = (e) => { S.filters.tracker.country = e.target.value; render(); }; };
+AFTER.tracker = () => { const v = document.getElementById("ft_v"); if (v) v.onchange = (e) => { S.filters.tracker.view = e.target.value; render(); }; document.getElementById("ft_s").onchange = (e) => { S.filters.tracker.st = e.target.value; render(); }; };
 
 // ---------- Module 12: governance
 PAGES.governance = async () => {
@@ -854,7 +902,7 @@ PAGES.governance = async () => {
   const gov = S.draft.governance, integ = S.draft.integrations || (S.draft.integrations = { webhooks: [], tech_stack: [] });
   if (!integ.webhooks) integ.webhooks = [];
   if (!integ.tech_stack || !integ.tech_stack.length) integ.tech_stack = defaultStack();
-  const tabs = [["members", "Users & roles"], ["ai", "AI, usage & sources"], ["compliance", "Approval & compliance"], ["integrations", "Integrations & tech stack"], ["quality", "Data quality"], ["audit", "Audit log"]];
+  const tabs = [["members", "Users & roles"], ["ai", "AI, usage & sources"], ["compliance", "Approval & compliance"], ["integrations", "Integrations & tech stack"], ["quality", "Data quality"], ["audit", "Audit log"], ["security", "Security & confidentiality"]];
   let body = "";
   if (tab === "members") {
     body = `<div class="card"><h2>Members of this workspace</h2><table><tr><th>User</th><th>Role</th><th></th></tr>${g.members.map((m) => `<tr><td><b>${esc(m.name)}</b><div class="small muted">${esc(m.email)}</div></td><td>${P("acc", m.role)}</td><td>${can("members") && m.id !== S.me.user.id ? `<button class="btn sm bad" data-act="rmmember" data-id="${m.id}">Remove</button>` : ""}</td></tr>`).join("")}</table>
@@ -886,6 +934,19 @@ PAGES.governance = async () => {
   } else if (tab === "quality") {
     body = `<div class="card"><h2>Data quality</h2><table>${g.data_quality.map((q) => `<tr><td>${esc(q.check)}</td><td class="num" style="width:120px">${q.ok} / ${q.total}</td><td style="width:200px"><div class="bar"><i style="width:${q.total ? 100 * q.ok / q.total : 0}%;background:${q.total && q.ok / q.total > 0.7 ? "var(--ok)" : "var(--warn)"}"></i></div></td></tr>`).join("")}</table></div>
       <div class="card"><h2>Recent background jobs</h2><table><tr><th>Job</th><th>Status</th><th>Detail</th><th>Started</th></tr>${g.jobs.map((j) => `<tr><td>${esc(j.type)}</td><td>${P(j.status === "done" ? "ok" : j.status === "error" ? "bad" : "warn", j.status)}</td><td class="small">${esc(j.error || j.progress || "")}</td><td class="small">${ago(j.created_at)}</td></tr>`).join("")}</table></div>`;
+  } else if (tab === "security") {
+    const row = (area, now, next) => `<tr><td><b>${area}</b></td><td class="small">${now}</td><td class="small">${next}</td></tr>`;
+    body = `<div class="banner">MVP status. These are planning items to agree with the client before scaling beyond the MVP; nothing below claims a certification or a final security architecture.</div>
+      <div class="card tablewrap"><h2>Security & confidentiality plan</h2><table><tr><th>Area</th><th>In place in the MVP</th><th>To decide before scaling</th></tr>
+      ${row("Data residency", "Hosted on Render, Singapore region", "Confirm the client's residency and outsourcing requirements (MAS TRM / outsourcing guidelines, bank policy)")}
+      ${row("Access control", "Per-workspace isolation; roles (owner, admin, analyst, sales/RM, viewer); RMs see only their own opportunities", "SSO with the bank's identity provider; MFA; periodic access reviews")}
+      ${row("Encryption", "HTTPS in transit; secure, HTTP-only session cookies", "Encryption at rest for the database and backups; key management")}
+      ${row("Personal data", "Business contacts only, with source links; no personal social media scraping; PDPA note on each contact", "PDPA/DPDP data-processing agreement; retention and deletion schedule; data-subject requests")}
+      ${row("Bank information", "No bank customer data is stored; intelligence is from public sources", "Rules for what RMs may enter (notes, replies); DLP review of email content")}
+      ${row("Email", "Response links open a confirmation page (scanner-safe); tokens per opportunity", "SPF/DKIM/DMARC on the sending domain; link expiry")}
+      ${row("Audit", "Every approval, release, RM response and export is logged", "Log retention period; export to the bank's SIEM")}
+      ${row("AI providers", "API keys held in server environment only; monthly AI call limit", "Provider data-retention terms; which data may be sent to AI models")}
+      </table></div>`;
   } else if (tab === "audit") {
     const a = await api("/api/audit?limit=300");
     body = `<div class="card tablewrap"><h2>Audit log</h2><table><tr><th>When</th><th>Who</th><th>Action</th><th>Record</th><th>Detail</th></tr>${a.items.map((x) => `<tr><td class="small">${new Date(x.at * 1000).toLocaleString()}</td><td class="small">${esc(x.user_email)}</td><td>${P("line", x.action)}</td><td class="small mono">${esc(x.kind || "")} ${esc(x.record_id || "")}</td><td class="small mono" style="max-width:380px;overflow-wrap:anywhere">${esc(x.detail || "")}</td></tr>`).join("")}</table></div>`;
@@ -1013,6 +1074,68 @@ const ACT = {
     const id = el.dataset.id, n = el.dataset.n, sub = document.getElementById(`sub_${id}_${n}`), body = document.getElementById(`body_${id}_${n}`);
     await post(`/api/outreach/${id}/approve`, { n: Number(n), subject: sub ? sub.value : "", body: body ? body.value : "" }); toast("Approved"); render();
   }),
+  emailhandover: (el) => guard(async () => {
+    const mem = (await api("/api/delivery/members")).members;
+    modal(`<h2>Verify and email to the RM</h2><p class="small muted">A person must check the card before it leaves the system. The RM receives it by email${""} with <b>Accept</b>, <b>Hold</b> and <b>Reject</b> buttons, and their answer updates this lead and the tracker.</p>
+      <form id="mhf" class="stack">
+      <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" required> I opened the sources and they support the buying signals</label>
+      <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" required> The contacts are verified and their titles are current</label>
+      <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" required> The recommended approach and questions are accurate</label>
+      <div><label>Verification note (recorded in the audit log)</label><textarea name="verification_note" rows="2" required placeholder="e.g. Checked IIFL Finance articles and Blackstone quotes on 21 Nov"></textarea></div>
+      <div><label>Relationship manager</label><select name="rm_user_id" required>${mem.map((m) => `<option value="${m.id}">${esc(m.name || m.email)} · ${esc(m.email)}</option>`).join("")}</select></div>
+      <div class="row"><button class="btn primary">Verify and send</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      (m) => { m.querySelector("#mhf").onsubmit = (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target));
+        guard(async () => { const r = await post(`/api/handovers/${el.dataset.id}/email`, b); closeModal();
+          const x = r.results[0]; toast(x ? (x.sent ? `Emailed to ${x.rm}` : `Released to ${x.rm}'s RM inbox (${x.error || "email not configured"})`) : "Released");
+          if (x) window.open(`/api/newsletters/${x.newsletter_id}/html`, "_blank", "noopener"); render(); }); }; });
+  }),
+  savebrief: () => guard(async () => { await api("/api/config", { method: "PUT", body: { config: { setup_brief: document.getElementById("as_text").value } } }); toast("Description saved"); render(); }),
+  approvebrief: (el) => guard(async () => {
+    let rm = el.dataset.rm;
+    if (!rm) { const m = (S.cache.members || [])[0]; if (!m || !confirm(`No RM assigned to this account. Release to ${m.name || m.email}?`)) return; rm = m.id; }
+    await post(`/api/briefs/${el.dataset.id}/release`, { rm_user_id: rm }); toast("Approved and released to the RM"); render();
+  }),
+  approvehandover: (el) => guard(async () => {
+    const note = prompt("How did you check this handover card? (recorded in the audit log)", "Checked sources, contacts and approach");
+    if (!note) return;
+    await post(`/api/handovers/${el.dataset.id}/approve`, { note }); toast("Handover card approved"); render();
+  }),
+  prepareall: () => guard(async () => { const r = await post("/api/briefs/prepare"); toast(`${r.prepared} brief${r.prepared === 1 ? "" : "s"} ready for review`); render(); }),
+  releasebrief: (el) => guard(async () => {
+    const id = el.dataset.id, rm = document.getElementById("rm_" + id).value;
+    if (!rm) return toast("Choose the relationship manager first", true);
+    await post(`/api/briefs/${id}/release`, { rm_user_id: rm, edits: { headline: document.getElementById("h_" + id).value, why_it_matters: document.getElementById("w_" + id).value, recommended_action: document.getElementById("n_" + id).value } });
+    toast("Validated and released to the RM"); render();
+  }),
+  sendnews: () => guard(async () => {
+    const r = await post("/api/newsletters/send");
+    const msg = r.results.map((x) => `${x.items} item${x.items === 1 ? "" : "s"} for ${x.rm}: ${x.sent ? "emailed" : "prepared (" + (x.error || "email not configured") + ")"}`).join("; ");
+    toast(msg || "Nothing to send"); if (r.results[0]) window.open(`/api/newsletters/${r.results[0].newsletter_id}/html`, "_blank", "noopener");
+    render();
+  }),
+  rmrespond: (el) => {
+    const v = el.dataset.v, id = el.dataset.id;
+    const park = new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10);
+    const conf = S.cache.confirmations || {}, modes = S.cache.outreachModes || {};
+    const radios = (name, opts, def) => Object.entries(opts).map(([k, l]) => `<label class="row small" style="font-weight:500;margin:4px 0;color:var(--text)"><input type="radio" style="width:auto" name="${name}" value="${k}" ${k === def ? "checked" : ""} required> ${esc(l)}</label>`).join("");
+    modal(`<h2>${ACT_LABEL[v]}</h2><form id="mrf" class="stack">
+      ${v === "actioned" ? `<div><label>What have you done, or will you do?</label>${radios("confirmation", conf, "followup")}</div>
+        <div><label>Who does the outreach?</label>${radios("outreach", modes, "evolvworks")}
+          <div class="hint">“Help me” puts this person into the EvolvWorks outreach queue with an approved sequence. “Myself” records that you are handling it.</div></div>` : ""}
+      ${v === "parked" ? `<div><label>Hold until (we will bring it back to you)</label><input type="date" name="park_until" value="${park}" required></div>` : ""}
+      ${v === "rejected" ? `<div><label>Why reject it?</label><select name="reason" required>${Object.entries(S.cache.rejectReasons || {}).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select>
+        <div class="hint">“Information is incorrect” flags the sources and lowers the account's confidence.</div></div>` : ""}
+      <div><label>Note (optional${v === "actioned" ? "; required only for “Accepted (see note)”" : ""})</label><textarea name="note" rows="2"></textarea></div>
+      <div class="row"><button class="btn primary">Confirm</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      (m) => { m.querySelector("#mrf").onsubmit = (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target)); b.action = v;
+        guard(async () => { const r = await post(`/api/briefs/${id}/respond`, b); closeModal();
+          toast(v === "actioned" ? (b.outreach === "evolvworks" ? "Accepted. EvolvWorks will run the outreach; it is now in the Outreach queue." : "Accepted. Recorded that you are doing the outreach.") : `Recorded: ${ACT_LABEL[v]}.`);
+          render(); }); }; });
+  },
+  copytpl: (el) => { const card = el.closest(".card").parentElement.closest(".card") || el.closest(".card"); const subj = [...card.querySelectorAll("div")].find((d) => d.textContent.startsWith("Subject:")); const body = card.querySelector(".msg");
+    navigator.clipboard.writeText((subj ? subj.textContent + "\n\n" : "") + (body ? body.textContent : "")).then(() => toast("Email copied"), () => toast("Copy failed", true)); },
+  checklinks: (el) => guard(async () => { el.disabled = true; el.textContent = "Checking…"; const b = await post(`/api/briefs/${el.dataset.id}/check-links`); toast(b.links_broken ? `${b.links_broken} broken link(s) found` : "All links open"); render(); }),
+  withhold: (el) => guard(async () => { const note = prompt("Why should this NOT go to the RM? (kept for the record)"); if (!note) return; await post(`/api/briefs/${el.dataset.id}/withhold`, { note }); toast("Held back: not pushed to the RM"); render(); }),
   emailhandover: (el) => guard(async () => {
     const mem = (await api("/api/delivery/members")).members;
     modal(`<h2>Verify and email to the RM</h2><p class="small muted">A person must check the card before it leaves the system. The RM receives it by email${""} with <b>Accept</b>, <b>Hold</b> and <b>Reject</b> buttons, and their answer updates this lead and the tracker.</p>
