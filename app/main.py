@@ -1085,10 +1085,12 @@ def newsletter_share(request: Request, p: dict = Body(default={})):
     c = ctx(request)
     c.need("approve")
     style = "simple" if p.get("style") == "simple" else "rich"
-    html = newsletter_preview(request, style=style, country=p.get("country"), live=0).body.decode()
+    live = bool(p.get("live"))  # live: the buttons record real responses (for sending the email from another mailbox)
+    html = (newsletter_live(request, style=style, country=p.get("country")) if live else
+            newsletter_preview(request, style=style, country=p.get("country"), live=0)).body.decode()
     token = secrets.token_urlsafe(18)
-    rec, _ = db.put(c.tid, "newsletter", {"subject": "Shared preview (%s)" % style, "html": html, "share_token": token, "by": c.user["email"],
-                                          "style": style}, status="shared")
+    rec, _ = db.put(c.tid, "newsletter", {"subject": "Shared %s (%s)" % ("live email" if live else "preview", style), "html": html, "share_token": token,
+                                          "by": c.user["email"], "style": style, "live": live}, status="shared")
     db.audit(c.tid, c.user, "preview_shared", "newsletter", rec["id"], {"style": style})
     return {"url": "%s/p/%s" % (base_url(request), token), "id": rec["id"]}
 
