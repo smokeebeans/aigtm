@@ -112,10 +112,10 @@ function summarize(r) {
 const NAV = [
   ["Overview", [["dashboard", "Dashboard", "◎"]]],
   ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3], ["confidence", "Search confidence", 4],
-    ["accounts", "Accounts", 5], ["people", "Decision makers", 6], ["scoring", "Scoring", 7], ["outreach", "Outreach", 8], ["content", "Content", 9],
-    ["leads", "Leads", 10], ["approvals", "Human approval · EvolvWorks", 11], ["handover", "Sales handover", 12]]],
-  ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation", "⇄"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
-  ["Operate", [["governance", "Governance & stack", 13], ["planner", "30-60-90 plan", 14]]],
+    ["accounts", "Accounts", 5], ["people", "Decision makers", 6], ["scoring", "Scoring", 7], ["content", "Content", 8],
+    ["leads", "Leads", 9], ["approvals", "Human approval · EvolvWorks", 10], ["handover", "Sales handover", 11]]],
+  ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation", "⇄"], ["inbox", "RM inbox", "✉"], ["outreach", "Outreach", "➤"], ["tracker", "Intelligence tracker", "◷"]]],
+  ["Operate", [["governance", "Governance & stack", 12], ["planner", "30-60-90 plan", 13]]],
 ];
 
 window.addEventListener("hashchange", route);
