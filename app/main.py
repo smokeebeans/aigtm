@@ -3,6 +3,7 @@ import csv
 import io
 import os
 import re
+import secrets
 import time
 
 from fastapi import Body, FastAPI, HTTPException, Request, Response
@@ -982,6 +983,31 @@ def brief_withhold(request: Request, bid: str, p: dict = Body(default={})):
         raise HTTPException(400, "Say why this should not go to the RM")
     D.withhold(c.tenant, c.user, bid, p["note"].strip())
     return {"ok": True}
+
+
+@app.post("/api/newsletters/share")
+def newsletter_share(request: Request, p: dict = Body(default={})):
+    """Freeze the current email preview at an unguessable public link (read-only; buttons lead to the RM inbox)."""
+    c = ctx(request)
+    c.need("approve")
+    style = "simple" if p.get("style") == "simple" else "rich"
+    html = newsletter_preview(request, style=style, country=p.get("country"), live=0).body.decode()
+    token = secrets.token_urlsafe(18)
+    rec, _ = db.put(c.tid, "newsletter", {"subject": "Shared preview (%s)" % style, "html": html, "share_token": token, "by": c.user["email"],
+                                          "style": style}, status="shared")
+    db.audit(c.tid, c.user, "preview_shared", "newsletter", rec["id"], {"style": style})
+    return {"url": "%s/p/%s" % (base_url(request), token), "id": rec["id"]}
+
+
+@app.get("/p/{token}")
+def shared_preview(token: str):
+    if len(token) < 20:
+        raise HTTPException(404, "Not found")
+    rows = db.query("SELECT tenant_id, id FROM records WHERE kind='newsletter' AND status='shared' AND data LIKE ?",
+                    ('%"share_token": "' + token.replace("%", "") + '"%',))
+    if len(rows) != 1:
+        return HTMLResponse("<h2 style='font-family:Arial'>This preview link has been withdrawn.</h2>", status_code=404)
+    return HTMLResponse(db.get(rows[0]["tenant_id"], rows[0]["id"])["html"], headers={"X-Robots-Tag": "noindex"})
 
 
 @app.get("/api/newsletters/preview")
