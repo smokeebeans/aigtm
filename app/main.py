@@ -1122,6 +1122,26 @@ def newsletter_preview(request: Request, style: str = "rich", country: str = Non
     return HTMLResponse(D.render_newsletter(c.tenant, rm, items[:6], base_url(request), style="simple" if style == "simple" else "rich", live_buttons=bool(live)))
 
 
+@app.get("/api/newsletters/live")
+def newsletter_live(request: Request, style: str = "rich", country: str = None):
+    """The real RM email for released intelligence, with working Accept / Hold / Reject links (each click is tracked).
+    Used to send the email from another mailbox (e.g. a connected Gmail) while SMTP is not set up."""
+    c = ctx(request)
+    c.need("approve")
+    ids = E.account_ids_for(c.tid, country)
+    items = [b for b in db.find(c.tid, "brief", limit=200) if E.in_market(b, ids) and b.get("token") and b["status"] in ("released", "delivered", "parked")]
+    D.live_view(c.tenant, items)
+    accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
+    for b in items:
+        sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
+        b["score"], b["tier"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier"))
+    items.sort(key=lambda b: -(b.get("score") or 0))
+    rm = {"name": "Relationship Manager", "email": ""}
+    html = D.render_newsletter(c.tenant, rm, items, base_url(request), style="simple" if style == "simple" else "rich", live_buttons=True)
+    db.audit(c.tid, c.user, "newsletter_exported", "brief", None, {"items": len(items), "style": style})
+    return HTMLResponse(html)
+
+
 # Public, token-based response pages used from the RM's email (no sign-in needed).
 # The button opens a confirmation page; the response is recorded only on submit, so
 # corporate email link-scanners cannot fake a response by "clicking" the link.
@@ -1172,6 +1192,7 @@ def respond_page(token: str, a: str = "actioned"):
             '<form method="post" action="/r/%s">%s%s%s%s'
             '<div style="margin:10px 0"><label>Hold until<br><input type="date" name="park_until" value="%s" style="padding:6px;border:1px solid #e6e2f0;border-radius:6px"></label></div>'
             '<div style="margin:10px 0"><label>If rejecting, why?<br><select name="reason" style="padding:6px;border:1px solid #e6e2f0;border-radius:6px">%s</select></label></div>'
+            '<div style="margin:10px 0"><label>Your name (optional)<br><input name="responder" maxlength="80" style="width:100%%;padding:8px;border:1px solid #e6e2f0;border-radius:6px"></label></div>'
             '<div style="margin:10px 0"><label>Note (optional)<br><textarea name="note" rows="3" style="width:100%%;padding:8px;border:1px solid #e6e2f0;border-radius:6px"></textarea></label></div>'
             '<button style="background:linear-gradient(100deg,#a63bd8,#6236e0);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-weight:600;cursor:pointer">Confirm response</button></form>'
             % (D._e(b.get("account_name")), D._e(b["headline"]), D._e(b.get("why_it_matters")), cur, token,
@@ -1187,7 +1208,8 @@ async def respond_submit(token: str, request: Request):
         return _page("Link not valid", "<h2>This link is not valid</h2>")
     form = dict((await request.form()).items())
     try:
-        D.respond(tenant, b, form.get("action"), b.get("rm_email") or "rm", "email", form.get("reason") if form.get("action") == "rejected" else None,
+        who = (form.get("responder") or "").strip()[:80]
+        D.respond(tenant, b, form.get("action"), ("%s (via %s's email)" % (who, b.get("rm_name") or "RM")) if who else (b.get("rm_email") or "rm"), "email", form.get("reason") if form.get("action") == "rejected" else None,
                   form.get("note", ""), form.get("park_until"), form.get("confirmation"), form.get("outreach"))
     except ValueError as e:
         return _page("Could not record", "<h2>Could not record your response</h2><p>%s</p><p><a href='/r/%s'>Try again</a></p>" % (D._e(e), token))
