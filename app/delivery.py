@@ -328,7 +328,9 @@ def email_template(tenant, brief):
             "Would a short conversation, or a one-page note on how others have handled this, be useful?\n\nKind regards,\n[Your name]\n%s"
             % (first, (brief.get("what_happened") or "").rstrip(".").replace("\n", " ")[:400], (" (%s, %s)" % (src.get("publisher") or "", when)) if src.get("publisher") else "",
                brief.get("why_it_matters") or "", client, client))
-    subject = "%s: %s" % (brief.get("account_name"), (brief.get("offer") or "India custody").lower())
+    topic = (brief.get("headline") or "").split(": ", 1)[-1]
+    topic = topic if len(topic) <= 70 else topic[:67].rsplit(" ", 1)[0] + "…"
+    subject = "%s: %s" % (brief.get("account_name"), topic) if topic else "%s and India %s" % (brief.get("account_name"), (brief.get("offer") or "custody").lower())
     return {"to_name": c.get("name"), "to_title": c.get("title"), "linkedin": c.get("profile_url"), "email": c.get("email"),
             "subject": subject, "body": body, "from_sequence": None}
 
