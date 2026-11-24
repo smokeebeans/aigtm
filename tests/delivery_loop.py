@@ -33,9 +33,17 @@ if not any(s["verified"] for s in b["sources"]):
 b = call("GET", "/api/records/brief/" + b["id"])
 assert b["status"] == "released" and b["token"], b["status"]
 
-# 2. newsletter (local SMTP when configured)
+# 2. newsletter: sent through a local fake SMTP server configured as the workspace's email settings
+import smtpd_stub
+call("POST", "/api/newsletters/send", {}, expect=400)  # not set up yet -> buttons stay disabled
+call("PUT", "/api/email/settings", {"provider": "custom", "host": "127.0.0.1", "port": smtpd_stub.PORT, "from": "intel@example.com", "starttls": False})
 res = call("POST", "/api/newsletters/send", {})["results"]
 print("newsletter:", res)
+assert res and res[0]["sent"], res
+import email as _email
+_m = _email.message_from_string(smtpd_stub.received[-1]["data"])
+_html = "".join(part.get_payload(decode=True).decode() for part in _m.walk() if part.get_content_type() == "text/html")
+assert "/r/" + b["token"] in _html and "Accept" in _html, "response link missing from email"
 html = urllib.request.urlopen(urllib.request.Request(BASE + "/api/newsletters/%s/html" % res[0]["newsletter_id"])).read() if False else None
 
 # 3. RM opens the email and clicks Accept -> confirmation page -> submit
@@ -94,4 +102,5 @@ print("tracker counts:", t["counts"], "| rms:", [(r["rm"], r["response_rate"]) f
 assert t["counts"]["actioned"] >= 1
 # bad token
 assert "not valid" in urllib.request.urlopen(BASE + "/r/" + "x" * 30).read().decode()
+call("DELETE", "/api/email/settings")
 print("DELIVERY LOOP PASSED")

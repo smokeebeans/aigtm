@@ -1,0 +1,55 @@
+"""Editable RM labels, weekly-review allocation, and workspace email settings (no real email is sent)."""
+import os, sys, time
+sys.path.insert(0, os.path.dirname(__file__))
+from smoke_flow import BASE, call
+import smtpd_stub  # local fake SMTP server
+
+uid = call("GET", "/api/me")["user"]["id"]
+# 1. labels are editable and used by the inbox
+call("PUT", "/api/delivery/settings", {"confirmations": {"followup": "Added to my pipeline review"}, "outreach_modes": {"self": "My team will reach out"}})
+inbox = call("GET", "/api/inbox")
+assert inbox["confirmations"]["followup"] == "Added to my pipeline review" and inbox["outreach_modes"]["self"] == "My team will reach out"
+assert inbox["confirmations"]["contacted"] == "I have already reached out"
+
+# 2. weekly allocation: approve without an RM, then allocate in a meeting
+call("PUT", "/api/delivery/settings", {"allocation_mode": "weekly", "allocation_day": "Tuesday"})
+st = call("GET", "/api/delivery/settings")
+assert st["settings"]["allocation_mode"] == "weekly" and st["next_meeting"].startswith("Tue"), st
+opp = call("GET", "/api/records/opportunity?limit=50")["items"][0]
+for b in call("GET", "/api/records/brief?limit=200")["items"]:
+    if b["opportunity_id"] == opp["id"]:
+        call("DELETE", "/api/records/brief/" + b["id"])
+sig = call("GET", "/api/records/signal?account_id=" + opp["account_id"])["items"][0]
+call("POST", "/api/signals/%s/verify" % sig["id"], {"verified": True, "note": "t"})
+b = call("POST", "/api/briefs/prepare", {"opportunity_id": opp["id"]})["brief"]
+b = call("POST", "/api/briefs/%s/approve" % b["id"])
+assert b["status"] == "approved"
+assert not any(x["id"] == b["id"] for x in call("GET", "/api/inbox")["items"]), "approved but unallocated must not reach an RM"
+q = call("GET", "/api/allocation")
+assert any(x["id"] == b["id"] for x in q["queue"])
+call("POST", "/api/allocation", {"items": []}, expect=400)
+r = call("POST", "/api/allocation", {"items": [{"brief_id": b["id"], "rm_user_id": uid}], "mode": "weekly", "attendees": "EvolvWorks, Head of Sales", "note": "t"})
+assert len(r["allocated"]) == 1 and not r["errors"], r
+b = call("GET", "/api/records/brief/" + b["id"])
+assert b["status"] == "released" and b["allocated_via"] == "weekly"
+q = call("GET", "/api/allocation")
+assert q["sessions"][0]["items"][0]["brief_id"] == b["id"]
+# RM accepts with the custom label
+r = call("POST", "/api/briefs/%s/respond" % b["id"], {"action": "actioned", "confirmation": "followup", "outreach": "self"})
+assert r["response"]["confirmation_label"] == "Added to my pipeline review", r["response"]
+call("PUT", "/api/delivery/settings", {"allocation_mode": "live", "confirmations": {}, "outreach_modes": {}})
+
+# 3. email settings: saved per workspace, password never returned, test send through the local fake server
+call("PUT", "/api/email/settings", {"host": "", "from": "x"}, expect=400)
+e = call("PUT", "/api/email/settings", {"provider": "custom", "host": "127.0.0.1", "port": smtpd_stub.PORT, "user": "", "password": "secret-xyz",
+                                        "from": "intel@example.com", "starttls": False})
+assert e["configured"] and e["has_password"] and "password" not in e
+assert "secret-xyz" not in str(call("GET", "/api/email/settings"))
+t = call("POST", "/api/email/test", {"to": "rm@example.com"})
+assert t["ok"], t
+assert smtpd_stub.received and smtpd_stub.received[-1]["to"] == ["rm@example.com"]
+assert call("GET", "/api/delivery/members")["smtp"] is True
+call("GET", "/api/records/email_settings/x", expect=404)
+call("DELETE", "/api/email/settings")
+assert call("GET", "/api/delivery/members")["smtp"] is False
+print("ALLOCATION + EMAIL SETTINGS PASSED")

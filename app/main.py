@@ -281,6 +281,8 @@ def list_records(request: Request, kind: str, account_id: str = None, status: st
 @app.get("/api/records/{kind}/{rid}")
 def get_record(request: Request, kind: str, rid: str):
     c = ctx(request)
+    if kind not in KINDS:
+        raise HTTPException(404, "Unknown kind")
     r = db.get(c.tid, rid, kind)
     if not r:
         raise HTTPException(404, "Not found")
@@ -715,7 +717,7 @@ def governance(request: Request):
             "usage": db.get_usage(c.tid), "providers": ai.providers_available(),
             "default_models": {"claude": ai.DEFAULT_CLAUDE_MODEL, "openai": ai.DEFAULT_OPENAI_MODEL},
             "data_quality": E.data_quality(c.tenant), "jobs": jobs.recent(c.tid),
-            "env_integrations": {"serpapi": bool(os.environ.get("SERPAPI_API_KEY")), "smtp": bool(os.environ.get("SMTP_HOST"))},
+            "env_integrations": {"serpapi": bool(os.environ.get("SERPAPI_API_KEY")), "smtp": D.smtp_configured(c.tenant)},
             "rules": GOVERNANCE_RULES}
 
 
@@ -828,7 +830,95 @@ def base_url(request):
 def delivery_members(request: Request):
     c = ctx(request)
     return {"members": db.query("SELECT u.id, u.email, u.name, m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=? ORDER BY u.name",
-                                (c.tid,)), "smtp": D.smtp_configured(), "reject_reasons": D.REJECT_REASONS}
+                                (c.tid,)), "smtp": D.smtp_configured(c.tenant), "reject_reasons": D.REJECT_REASONS,
+            "settings": D.settings(c.tenant), "next_meeting": D.next_meeting(c.tenant)}
+
+
+@app.get("/api/delivery/settings")
+def get_delivery_settings(request: Request):
+    c = ctx(request)
+    return {"settings": D.settings(c.tenant), "defaults": {"confirmations": D.ACCEPT_CONFIRMATIONS, "outreach_modes": D.OUTREACH_MODES},
+            "allocation_modes": D.ALLOCATION_MODES, "weekdays": D.WEEKDAYS, "next_meeting": D.next_meeting(c.tenant)}
+
+
+@app.put("/api/delivery/settings")
+def put_delivery_settings(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("configure")
+    return {"settings": D.save_settings(c.tenant, c.user, p)}
+
+
+@app.get("/api/email/settings")
+def get_email_settings(request: Request):
+    c = ctx(request)
+    c.need("configure")
+    return D.email_settings_public(c.tenant)
+
+
+@app.put("/api/email/settings")
+def put_email_settings(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("configure")
+    try:
+        return D.save_email_settings(c.tenant, c.user, p)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/email/settings")
+def delete_email_settings(request: Request):
+    c = ctx(request)
+    c.need("configure")
+    D.clear_email_settings(c.tenant, c.user)
+    return {"ok": True}
+
+
+@app.post("/api/email/test")
+def post_email_test(request: Request, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("configure")
+    if not D.smtp_configured(c.tenant):
+        raise HTTPException(400, "Save the email settings first")
+    return D.test_email(c.tenant, c.user, p.get("to"))
+
+
+@app.get("/api/allocation")
+def get_allocation(request: Request, country: str = None):
+    """Approved intelligence waiting for an RM, plus past allocation meetings."""
+    c = ctx(request)
+    ids = E.account_ids_for(c.tid, country)
+    accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
+    queue = D.live_view(c.tenant, [b for b in db.find(c.tid, "brief", status="approved", limit=2000) if E.in_market(b, ids)])
+    for b in queue:
+        a = accounts.get(b.get("account_id")) or {}
+        sc = a.get("score") or {}
+        b["score"], b["tier"], b["suggested_rm"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier")), a.get("rm_user_id") or b.get("rm_user_id")
+    queue.sort(key=lambda b: -(b.get("score") or 0))
+    recent = [b for b in db.find(c.tid, "brief", limit=2000) if b.get("released_at") and E.in_market(b, ids)]
+    recent.sort(key=lambda b: -b["released_at"])
+    return {"queue": queue, "sessions": db.find(c.tid, "allocation_session", limit=30),
+            "recent": [{k: b.get(k) for k in ("id", "account_name", "headline", "rm_name", "rm_email", "released_at", "allocated_via", "status", "reviewer")} for b in recent[:20]],
+            "settings": D.settings(c.tenant), "next_meeting": D.next_meeting(c.tenant)}
+
+
+@app.post("/api/briefs/{bid}/approve")
+def approve_brief(request: Request, bid: str, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")
+    try:
+        return D.approve_for_allocation(c.tenant, c.user, bid, p.get("edits"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/allocation")
+def post_allocation(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("approve")
+    try:
+        return D.allocate(c.tenant, c.user, p.get("items") or [], p.get("mode") or "weekly", p.get("attendees", ""), p.get("note", ""), p.get("held_on"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/briefs/prepare")
@@ -896,6 +986,8 @@ def approvals(request: Request, country: str = None):
     briefs.sort(key=lambda b: -(b.get("score") or 0))
     return {
         "withheld": pick("brief", status="withheld"),
+        "awaiting_allocation": len(pick("brief", status="approved")),
+        "allocation_mode": D.settings(c.tenant)["allocation_mode"], "next_meeting": D.next_meeting(c.tenant),
         "briefs": briefs,
         "messages": steps,
         "handovers": [h for h in pick("handover", status="pending") if not h.get("approval")],
@@ -913,8 +1005,8 @@ def email_handover(request: Request, hid: str, p: dict = Body(...)):
     """Verify a sales handover, release it to the RM and email it with Accept / Hold / Reject buttons."""
     c = ctx(request)
     c.need("approve")
-    if not D.smtp_configured():
-        raise HTTPException(400, "Email sending is not set up yet (SMTP settings on Render).")
+    if not D.smtp_configured(c.tenant):
+        raise HTTPException(400, "Email sending is not set up yet (Governance → Email sending).")
     b = D.build_from_handover(c.tenant, hid, c.user, p.get("verification_note"))
     if b["status"] == "draft":
         D.release(c.tenant, c.user, b["id"], p.get("rm_user_id"))
@@ -926,8 +1018,8 @@ def email_handover(request: Request, hid: str, p: dict = Body(...)):
 def send_newsletter(request: Request, p: dict = Body(default={})):
     c = ctx(request)
     c.need("approve")
-    if not D.smtp_configured():
-        raise HTTPException(400, "Email sending is not set up yet. Released items are available in the RM inbox.")
+    if not D.smtp_configured(c.tenant):
+        raise HTTPException(400, "Email sending is not set up yet (Governance → Email sending). Released items are available in the RM inbox.")
     return {"results": D.send_newsletters(c.tenant, c.user, base_url(request), p.get("rm_user_id"))}
 
 
@@ -953,7 +1045,7 @@ def rm_inbox(request: Request, country: str = None, mine: int = 0):
     """What the RM reads: released opportunities with score, who to contact (LinkedIn), and a ready-to-use email."""
     c = ctx(request)
     ids = E.account_ids_for(c.tid, country)
-    items = [b for b in db.find(c.tid, "brief", limit=2000) if b["status"] not in ("draft", "withheld") and E.in_market(b, ids)]
+    items = [b for b in db.find(c.tid, "brief", limit=2000) if b["status"] not in ("draft", "withheld", "approved") and E.in_market(b, ids)]
     if c.role == "sales" or mine:
         items = [b for b in items if b.get("rm_user_id") == c.user["id"]]
     accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
@@ -963,7 +1055,8 @@ def rm_inbox(request: Request, country: str = None, mine: int = 0):
         sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
         b["score"], b["tier"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier"))
         b["score_breakdown"] = [{"label": x["label"], "points": x["points"], "weight": x["weight"], "reason": x["reason"]} for x in sc.get("breakdown") or []]
-    return {"items": items, "confirmations": D.ACCEPT_CONFIRMATIONS, "outreach_modes": D.OUTREACH_MODES, "reject_reasons": D.REJECT_REASONS,
+    labels = D.settings(c.tenant)
+    return {"items": items, "confirmations": labels["confirmations"], "outreach_modes": labels["outreach_modes"], "reject_reasons": D.REJECT_REASONS,
             "rm_view": c.role == "sales"}
 
 
@@ -1018,7 +1111,7 @@ def newsletter_preview(request: Request, style: str = "rich", country: str = Non
     ids = E.account_ids_for(c.tid, country)
     pool = [b for b in db.find(c.tid, "brief", limit=200) if E.in_market(b, ids)]
     # Released items first; opportunities still in EvolvWorks review are included so the preview shows the full set.
-    items = [b for b in pool if b["status"] in ("released", "delivered", "draft")]
+    items = [b for b in pool if b["status"] in ("released", "delivered", "approved", "draft")]
     D.live_view(c.tenant, items)
     accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
     for b in items:
@@ -1067,8 +1160,9 @@ def respond_page(token: str, a: str = "actioned"):
         r = b["response"]
         cur = '<p style="background:#f3f1fa;border-radius:8px;padding:8px 10px;font-size:13px">Current response: <b>%s</b> by %s. Submitting again updates it.</p>' % (D.ACTIONS[r["action"]], D._e(r["by"]))
     opt = lambda v, t: '<label style="display:block;margin:6px 0"><input type="radio" name="action" value="%s" %s> %s</label>' % (v, "checked" if v == a else "", t)
-    conf = "".join('<label style="display:block;margin:4px 0"><input type="radio" name="confirmation" value="%s" %s> %s</label>' % (k, "checked" if k == "followup" else "", D._e(v)) for k, v in D.ACCEPT_CONFIRMATIONS.items())
-    outr = "".join('<label style="display:block;margin:4px 0"><input type="radio" name="outreach" value="%s" %s> %s</label>' % (k, "checked" if k == "evolvworks" else "", D._e(v)) for k, v in D.OUTREACH_MODES.items())
+    labels = D.settings(tenant)
+    conf = "".join('<label style="display:block;margin:4px 0"><input type="radio" name="confirmation" value="%s" %s> %s</label>' % (k, "checked" if k == "followup" else "", D._e(v)) for k, v in labels["confirmations"].items())
+    outr = "".join('<label style="display:block;margin:4px 0"><input type="radio" name="outreach" value="%s" %s> %s</label>' % (k, "checked" if k == "evolvworks" else "", D._e(v)) for k, v in labels["outreach_modes"].items())
     accept_block = ('<div style="margin:10px 0;padding:10px 12px;background:#f3f1fa;border-radius:8px"><b>If accepting: what have you done?</b>%s'
                     '<div style="margin-top:8px"><b>Who does the outreach?</b>%s</div></div>' % (conf, outr))
     reasons = "".join('<option value="%s">%s</option>' % (k, D._e(v)) for k, v in D.REJECT_REASONS.items())

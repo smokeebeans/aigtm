@@ -36,6 +36,50 @@ OUTREACH_MODES = {
     "evolvworks": "Help me with outreach (EvolvWorks)",
     "self": "I will do the outreach myself",
 }
+ALLOCATION_MODES = {
+    "live": "Live: the reviewer picks the RM when releasing",
+    "weekly": "Weekly review: approved items are allocated to RMs in a weekly meeting",
+}
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+
+
+def settings(tenant):
+    """Per-workspace delivery settings: RM-facing labels (editable once agreed with the client), allocation mode, email style."""
+    d = (tenant.get("config") or {}).get("delivery") or {}
+    conf = dict(ACCEPT_CONFIRMATIONS)
+    conf.update({k: str(v).strip()[:120] for k, v in (d.get("confirmations") or {}).items() if k in ACCEPT_CONFIRMATIONS and str(v).strip()})
+    modes = dict(OUTREACH_MODES)
+    modes.update({k: str(v).strip()[:120] for k, v in (d.get("outreach_modes") or {}).items() if k in OUTREACH_MODES and str(v).strip()})
+    return {"confirmations": conf, "outreach_modes": modes,
+            "allocation_mode": d.get("allocation_mode") if d.get("allocation_mode") in ALLOCATION_MODES else "live",
+            "allocation_day": d.get("allocation_day") if d.get("allocation_day") in WEEKDAYS else "Monday",
+            "email_style": "simple" if (d.get("email_style") or tenant["config"].get("email_style")) == "simple" else "rich"}
+
+
+def save_settings(tenant, user, p):
+    cur = (tenant["config"].get("delivery") or {})
+    new = dict(cur)
+    for key, allowed in (("confirmations", ACCEPT_CONFIRMATIONS), ("outreach_modes", OUTREACH_MODES)):
+        if isinstance(p.get(key), dict):
+            new[key] = {k: str(v).strip()[:120] for k, v in p[key].items() if k in allowed and str(v).strip()}
+    if p.get("allocation_mode") in ALLOCATION_MODES:
+        new["allocation_mode"] = p["allocation_mode"]
+    if p.get("allocation_day") in WEEKDAYS:
+        new["allocation_day"] = p["allocation_day"]
+    if p.get("email_style") in ("rich", "simple"):
+        new["email_style"] = p["email_style"]
+    cfg = dict(tenant["config"], delivery=new)
+    db.save_tenant_config(tenant["id"], cfg)
+    tenant["config"] = cfg
+    db.audit(tenant["id"], user, "delivery_settings_saved", None, None, {k: new.get(k) for k in ("allocation_mode", "allocation_day", "email_style")})
+    return settings(tenant)
+
+
+def next_meeting(tenant):
+    day = WEEKDAYS.index(settings(tenant)["allocation_day"])
+    t = time.localtime()
+    ahead = (day - t.tm_wday) % 7
+    return time.strftime("%a %d %b %Y", time.localtime(time.time() + ahead * DAY))
 
 
 def _hist(brief, event, by, note=""):
@@ -157,13 +201,13 @@ def prepare_all(tenant, user=None):
 
 # ------------------------------------------------------------------ release (human validation gate)
 
-def release(tenant, user, brief_id, rm_user_id=None, edits=None):
+def release(tenant, user, brief_id, rm_user_id=None, edits=None, via="live"):
     tid = tenant["id"]
     b = db.get(tid, brief_id, "brief")
     if not b:
         raise ValueError("Brief not found")
-    if b["status"] not in ("draft", "parked", "withheld"):
-        raise ValueError("Only draft, held-back or parked intelligence can be released")
+    if b["status"] not in ("draft", "approved", "parked", "withheld"):
+        raise ValueError("Only draft, approved, held-back or parked intelligence can be released")
     if not any(s.get("verified") for s in b.get("sources") or []):
         raise ValueError("At least one source must be verified by a person before release")
     rm_user_id = rm_user_id or b.get("rm_user_id")
@@ -174,11 +218,46 @@ def release(tenant, user, brief_id, rm_user_id=None, edits=None):
     patch = {k: v for k, v in (edits or {}).items() if k in ("headline", "what_happened", "why_it_matters", "recommended_action")}
     rm = _user(rm_user_id)
     patch.update(rm_user_id=rm_user_id, rm_email=rm["email"], rm_name=rm["name"], reviewer=user["email"],
-                 released_at=time.time(), token=b.get("token") or secrets.token_urlsafe(24), delivered_at=None,
-                 history=_hist(b, "released", user["email"], "to %s" % rm["email"]))
+                 released_at=time.time(), token=b.get("token") or secrets.token_urlsafe(24), delivered_at=None, allocated_via=via,
+                 history=_hist(b, "released", user["email"], "to %s (%s)" % (rm["email"], "weekly allocation meeting" if via == "weekly" else "live allocation")))
     db.update(tid, brief_id, patch, status="released")
     db.audit(tid, user, "brief_released", "brief", brief_id, {"rm": rm["email"]})
     return db.get(tid, brief_id)
+
+
+def approve_for_allocation(tenant, user, brief_id, edits=None):
+    """Weekly-review mode: stage 1 (EvolvWorks QC) passes the brief, but the RM is chosen later in the allocation meeting."""
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    if not b:
+        raise ValueError("Brief not found")
+    if b["status"] not in ("draft", "withheld"):
+        raise ValueError("Only intelligence awaiting review can be approved")
+    if not any(s.get("verified") for s in b.get("sources") or []):
+        raise ValueError("At least one source must be verified by a person before approval")
+    patch = {k: v for k, v in (edits or {}).items() if k in ("headline", "what_happened", "why_it_matters", "recommended_action")}
+    patch.update(approved_by=user["email"], approved_at=time.time(), history=_hist(b, "approved for allocation", user["email"], "QC passed; RM to be allocated"))
+    db.update(tid, brief_id, patch, status="approved")
+    db.audit(tid, user, "brief_approved", "brief", brief_id, {})
+    return db.get(tid, brief_id)
+
+
+def allocate(tenant, user, items, mode="weekly", attendees="", note="", held_on=None):
+    """Allocate approved intelligence to RMs (weekly review meeting, or a live sales meeting) and record the session."""
+    if not items:
+        raise ValueError("Choose at least one item and an RM for it")
+    done, errors = [], []
+    for it in items:
+        try:
+            b = release(tenant, user, it.get("brief_id"), it.get("rm_user_id"), via="weekly" if mode == "weekly" else "meeting")
+            done.append({"brief_id": b["id"], "account_name": b.get("account_name"), "headline": b.get("headline"), "rm": b.get("rm_name") or b.get("rm_email")})
+        except ValueError as e:
+            errors.append({"brief_id": it.get("brief_id"), "error": str(e)})
+    if done:
+        rec, _ = db.put(tenant["id"], "allocation_session", {"mode": mode, "held_on": held_on or time.strftime("%Y-%m-%d"), "attendees": (attendees or "")[:300],
+                                                             "note": (note or "")[:1000], "by": user["email"], "items": done}, status="done")
+        db.audit(tenant["id"], user, "allocation_session", "allocation_session", rec["id"], {"mode": mode, "items": len(done)})
+    return {"allocated": done, "errors": errors}
 
 
 # ------------------------------------------------------------------ RM response (comes back to the central system)
@@ -203,6 +282,7 @@ def respond(tenant, brief, action, by, via="app", reason=None, note="", park_unt
         resp["reason"] = reason
         resp["reason_label"] = REJECT_REASONS[reason]
     if action == "actioned":
+        labels = settings(tenant)
         confirmation = confirmation or ("note" if note else None)
         if confirmation not in ACCEPT_CONFIRMATIONS:
             raise ValueError("Choose what you have done or will do (already contacted, already tracking, follow-up list, or note)")
@@ -210,8 +290,8 @@ def respond(tenant, brief, action, by, via="app", reason=None, note="", park_unt
             raise ValueError("Add a short note, or pick one of the other options")
         if outreach not in OUTREACH_MODES:
             raise ValueError("Choose who does the outreach: EvolvWorks or you")
-        resp.update(confirmation=confirmation, confirmation_label=ACCEPT_CONFIRMATIONS[confirmation],
-                    outreach=outreach, outreach_label=OUTREACH_MODES[outreach])
+        resp.update(confirmation=confirmation, confirmation_label=labels["confirmations"][confirmation],
+                    outreach=outreach, outreach_label=labels["outreach_modes"][outreach])
     detail = REJECT_REASONS.get(reason, "") if action == "rejected" else (
         "%s; %s" % (resp["confirmation_label"], resp["outreach_label"]) if action == "actioned" else "")
     patch.update(response=resp, history=_hist(brief, ACTIONS[action].lower(), by,
@@ -396,8 +476,120 @@ def resurface_parked(tenant):
 
 # ------------------------------------------------------------------ email newsletter
 
-def smtp_configured():
-    return bool(os.environ.get("SMTP_HOST") and os.environ.get("MAIL_FROM"))
+EMAIL_PRESETS = {
+    "gmail": {"label": "Gmail / Google Workspace (app password)", "host": "smtp.gmail.com", "port": 587},
+    "outlook": {"label": "Microsoft 365 / Outlook", "host": "smtp.office365.com", "port": 587},
+    "sendgrid": {"label": "SendGrid", "host": "smtp.sendgrid.net", "port": 587, "user": "apikey"},
+    "brevo": {"label": "Brevo", "host": "smtp-relay.brevo.com", "port": 587},
+    "custom": {"label": "Other SMTP server", "host": "", "port": 587},
+}
+
+
+def _env_smtp():
+    if os.environ.get("SMTP_HOST") and os.environ.get("MAIL_FROM"):
+        return {"source": "server", "host": os.environ["SMTP_HOST"], "port": int(os.environ.get("SMTP_PORT", "587")),
+                "user": os.environ.get("SMTP_USER", ""), "password": os.environ.get("SMTP_PASS", ""), "from": os.environ["MAIL_FROM"],
+                "from_name": os.environ.get("MAIL_FROM_NAME", "EvolvWorks Intelligence"), "starttls": os.environ.get("SMTP_STARTTLS", "1") == "1"}
+    return None
+
+
+def smtp_settings(tenant=None):
+    """Server environment first; otherwise the workspace's own email settings (entered by an admin in the app)."""
+    env = _env_smtp()
+    if env:
+        return env
+    if tenant:
+        r = db.find_by_dedup(tenant["id"], "email_settings", "smtp")
+        if r and r.get("host") and r.get("from") and r.get("enabled", True):
+            return dict(r, source="workspace")
+    return None
+
+
+def smtp_configured(tenant=None):
+    return bool(smtp_settings(tenant))
+
+
+def email_settings_public(tenant):
+    r = db.find_by_dedup(tenant["id"], "email_settings", "smtp") or {}
+    env = _env_smtp()
+    return {"configured": smtp_configured(tenant), "source": "server" if env else ("workspace" if smtp_configured(tenant) else None),
+            "provider": r.get("provider", "gmail"), "host": r.get("host", ""), "port": r.get("port", 587), "user": r.get("user", ""),
+            "from": r.get("from", ""), "from_name": r.get("from_name", "EvolvWorks Intelligence"), "starttls": r.get("starttls", True),
+            "has_password": bool(r.get("password")), "last_test": r.get("last_test"), "presets": EMAIL_PRESETS,
+            "server_from": env["from"] if env else None}
+
+
+def save_email_settings(tenant, user, p):
+    tid = tenant["id"]
+    cur = db.find_by_dedup(tid, "email_settings", "smtp")
+    host, frm = str(p.get("host") or "").strip(), str(p.get("from") or "").strip()
+    if not host or "@" not in frm:
+        raise ValueError("Enter the SMTP server and a valid 'from' email address")
+    try:
+        port = int(p.get("port") or 587)
+    except (TypeError, ValueError):
+        raise ValueError("Port must be a number (usually 587 or 465)")
+    data = {"provider": p.get("provider") if p.get("provider") in EMAIL_PRESETS else "custom", "host": host, "port": port,
+            "user": str(p.get("user") or "").strip(), "from": frm, "from_name": str(p.get("from_name") or "EvolvWorks Intelligence").strip()[:80],
+            "starttls": bool(p.get("starttls", True)), "enabled": True,
+            # A blank password keeps the saved one, so the secret never has to travel back to the browser.
+            "password": p.get("password") or (cur or {}).get("password", ""), "updated_by": user["email"], "updated_at": time.time()}
+    if cur:
+        data["last_test"] = None
+        db.update(tid, cur["id"], data)
+    else:
+        db.put(tid, "email_settings", data, dedup_key="smtp", status="active")
+    db.audit(tid, user, "email_settings_saved", "email_settings", None, {"host": host, "from": frm, "user": data["user"]})
+    return email_settings_public(tenant)
+
+
+def clear_email_settings(tenant, user):
+    cur = db.find_by_dedup(tenant["id"], "email_settings", "smtp")
+    if cur:
+        db.delete(tenant["id"], cur["id"])
+    db.audit(tenant["id"], user, "email_settings_removed")
+
+
+def send_mail(tenant, to, subject, html_body, text=None):
+    """Send one email with the active settings. Raises on failure with a readable message."""
+    cfg = smtp_settings(tenant)
+    if not cfg:
+        raise RuntimeError("Email sending is not set up")
+    msg = MIMEMultipart("alternative")
+    msg["Subject"], msg["To"] = subject, to
+    msg["From"] = "%s <%s>" % (cfg.get("from_name") or "EvolvWorks Intelligence", cfg["from"])
+    msg.attach(MIMEText(text or "Open this email in an HTML-capable email client.", "plain"))
+    msg.attach(MIMEText(html_body, "html"))
+    port = int(cfg.get("port") or 587)
+    cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
+    try:
+        with cls(cfg["host"], port, timeout=20) as s:
+            if port != 465 and cfg.get("starttls", True):
+                s.starttls()
+            if cfg.get("user"):
+                s.login(cfg["user"], cfg.get("password", ""))
+            s.sendmail(cfg["from"], [to], msg.as_string())
+    except smtplib.SMTPAuthenticationError:
+        raise RuntimeError("The email server rejected the username or password (for Gmail, use an app password, not your normal password)")
+    except (OSError, smtplib.SMTPException) as e:
+        raise RuntimeError("Could not send: %s" % str(e)[:180])
+
+
+def test_email(tenant, user, to):
+    to = (to or user["email"]).strip()
+    rec = db.find_by_dedup(tenant["id"], "email_settings", "smtp")
+    body = ('<div style="font-family:Arial,sans-serif;max-width:520px"><div style="height:4px;background:linear-gradient(100deg,#a63bd8,#4b3fe6)"></div>'
+            '<h2 style="color:#1a1630">Email sending works</h2><p>This test came from the %s workspace of EvolvWorks AI GTM. '
+            'RM intelligence emails and handover emails will be sent this way.</p></div>') % _e(tenant["name"])
+    try:
+        send_mail(tenant, to, "EvolvWorks AI GTM: test email", body, "Email sending works.")
+        result = {"ok": True, "to": to, "at": time.time()}
+    except RuntimeError as e:
+        result = {"ok": False, "to": to, "at": time.time(), "error": str(e)}
+    if rec:
+        db.update(tenant["id"], rec["id"], {"last_test": result})
+    db.audit(tenant["id"], user, "email_test", None, None, result)
+    return result
 
 
 def _e(s):
@@ -504,25 +696,14 @@ def send_newsletters(tenant, user, base_url, rm_user_id=None):
     results = []
     for uid, items in by_rm.items():
         rm = _user(uid)
-        body = render_newsletter(tenant, rm, items, base_url.rstrip("/"), style=tenant["config"].get("email_style", "rich"))
+        body = render_newsletter(tenant, rm, items, base_url.rstrip("/"), style=settings(tenant)["email_style"])
         subject = "%d validated intelligence item%s for you: %s" % (len(items), "" if len(items) == 1 else "s", tenant["name"])
         sent, error = False, None
-        if smtp_configured():
+        if smtp_configured(tenant):
             try:
-                msg = MIMEMultipart("alternative")
-                msg["Subject"], msg["From"], msg["To"] = subject, os.environ["MAIL_FROM"], rm["email"]
-                msg.attach(MIMEText("Open this email in an HTML-capable client, or visit %s/#/inbox" % base_url, "plain"))
-                msg.attach(MIMEText(body, "html"))
-                port = int(os.environ.get("SMTP_PORT", "587"))
-                cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
-                with cls(os.environ["SMTP_HOST"], port, timeout=20) as s:
-                    if port != 465 and os.environ.get("SMTP_STARTTLS", "1") == "1":
-                        s.starttls()
-                    if os.environ.get("SMTP_USER"):
-                        s.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASS", ""))
-                    s.sendmail(os.environ["MAIL_FROM"], [rm["email"]], msg.as_string())
+                send_mail(tenant, rm["email"], subject, body, "Open this email in an HTML-capable client, or visit %s/#/inbox" % base_url)
                 sent = True
-            except Exception as e:
+            except RuntimeError as e:
                 error = str(e)[:200]
         nl, _ = db.put(tid, "newsletter", {"rm_user_id": uid, "rm_email": rm["email"], "subject": subject, "html": body,
                                            "brief_ids": [b["id"] for b in items], "sent": sent, "error": error,
@@ -547,7 +728,7 @@ def tracker(tenant, country=None, rm_user_id=None):
     if rm_user_id:
         briefs = [b for b in briefs if b.get("rm_user_id") == rm_user_id]
     accounts = {a["id"]: a for a in db.find(tid, "account", limit=5000)}
-    stages = ["draft", "withheld", "released", "delivered", "actioned", "parked", "rejected"]
+    stages = ["draft", "withheld", "approved", "released", "delivered", "actioned", "parked", "rejected"]
     counts = {k: sum(1 for b in briefs if b["status"] == k) for k in stages}
     counts["opened"] = sum(1 for b in briefs if b.get("opened_at"))
     counts["outreach_evolvworks"] = sum(1 for b in briefs if (b.get("outreach") or {}).get("mode") == "evolvworks")
@@ -559,7 +740,7 @@ def tracker(tenant, country=None, rm_user_id=None):
             confirmations[r["confirmation_label"]] = confirmations.get(r["confirmation_label"], 0) + 1
     rms = {}
     for b in briefs:
-        if not b.get("rm_user_id") or b["status"] in ("draft", "withheld"):
+        if not b.get("rm_user_id") or b["status"] in ("draft", "withheld", "approved"):
             continue
         r = rms.setdefault(b["rm_user_id"], {"rm": b.get("rm_name") or b.get("rm_email"), "email": b.get("rm_email"), "received": 0,
                                              "opened": 0, "actioned": 0, "parked": 0, "rejected": 0, "awaiting": 0,
@@ -591,8 +772,8 @@ def tracker(tenant, country=None, rm_user_id=None):
         sc = a.get("score") or {}
         c = _primary_contact(b) or {}
         items.append({k: b.get(k) for k in ("id", "headline", "account_name", "account_id", "country", "status", "rm_email", "rm_name", "reviewer",
-                                             "released_at", "delivered_at", "opened_at", "response", "history", "park_until", "outreach", "links_broken")}
+                                             "released_at", "delivered_at", "opened_at", "response", "history", "park_until", "outreach", "links_broken", "allocated_via")}
                      | {"score": sc.get("total", b.get("score")), "tier": sc.get("tier", b.get("tier")), "contact": c.get("name"), "contact_title": c.get("title"),
                         "score_reasons": [x["label"] + ": " + x["reason"] for x in (sc.get("breakdown") or [])[:4]]})
     return {"counts": counts, "rms": list(rms.values()), "reject_reasons": reasons, "confirmations": confirmations,
-            "smtp": smtp_configured(), "items": items, "rm_view": bool(rm_user_id)}
+            "smtp": smtp_configured(tenant), "items": items, "rm_view": bool(rm_user_id), "allocation_mode": settings(tenant)["allocation_mode"]}
