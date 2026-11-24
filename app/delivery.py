@@ -259,6 +259,25 @@ def respond(tenant, brief, action, by, via="app", reason=None, note="", park_unt
     return db.get(tid, brief["id"])
 
 
+def live_view(tenant, briefs):
+    """Show each brief with the account's current country and verified contacts (best first: decision role, then LinkedIn)."""
+    tid = tenant["id"]
+    accounts = {a["id"]: a for a in db.find(tid, "account", limit=5000)}
+    order = {"economic_buyer": 0, "decision_owner": 1, "influencer": 2, "approver": 3, "gatekeeper": 4}
+    for b in briefs:
+        a = accounts.get(b.get("account_id")) or {}
+        if a.get("country"):
+            b["country"] = a["country"]
+        cs = [c for c in db.find(tid, "contact", account_id=b.get("account_id")) if c.get("verified")]
+        if cs:
+            cs.sort(key=lambda c: (order.get(c.get("role"), 9), 0 if c.get("profile_url") else 1))
+            b["contacts"] = [{"name": c["name"], "title": c.get("title"), "role": c.get("role"), "email": c.get("email"), "profile_url": c.get("profile_url"),
+                              "source_url": c.get("source_url"), "contact_id": c["id"]} for c in cs[:3]]
+        sc = a.get("score") or {}
+        b["score"], b["tier"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier"))
+    return briefs
+
+
 def _primary_contact(brief):
     cs = brief.get("contacts") or []
     return cs[0] if cs else None

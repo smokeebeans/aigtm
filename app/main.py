@@ -888,7 +888,7 @@ def approvals(request: Request, country: str = None):
              for q in pick("sequence") for s in q["steps"] if s["status"] == "draft"]
     content = [x for x in db.find(c.tid, "content", limit=500) if x["status"] == "draft" and (ids is None or not x.get("account_id") or x["account_id"] in ids)]
     accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
-    briefs = pick("brief", status="draft")
+    briefs = D.live_view(c.tenant, pick("brief", status="draft"))
     for b in briefs:
         sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
         b["score"], b["tier"], b["gate"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier")), sc.get("gate")
@@ -957,6 +957,7 @@ def rm_inbox(request: Request, country: str = None, mine: int = 0):
     if c.role == "sales" or mine:
         items = [b for b in items if b.get("rm_user_id") == c.user["id"]]
     accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
+    D.live_view(c.tenant, items)
     for b in items:
         b["email_template"] = D.email_template(c.tenant, b)
         sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
@@ -1018,6 +1019,7 @@ def newsletter_preview(request: Request, style: str = "rich", country: str = Non
     pool = [b for b in db.find(c.tid, "brief", limit=200) if E.in_market(b, ids)]
     # Released items first; opportunities still in EvolvWorks review are included so the preview shows the full set.
     items = [b for b in pool if b["status"] in ("released", "delivered", "draft")]
+    D.live_view(c.tenant, items)
     accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
     for b in items:
         sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
