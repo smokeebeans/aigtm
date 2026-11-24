@@ -114,7 +114,7 @@ const NAV = [
   ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3],
     ["accounts", "Accounts", 4], ["people", "Decision makers", 5], ["scoring", "Scoring", 6],
     ["leads", "Leads", 7], ["approvals", "Human approval · EvolvWorks", 8], ["handover", "Sales handover", 9]]],
-  ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation", "⇄"], ["inbox", "RM inbox", "✉"], ["outreach", "Outreach", "➤"], ["tracker", "Intelligence tracker", "◷"]]],
+  ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation", "⇄"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
   ["Operate", [["governance", "Governance & stack", 10], ["planner", "30-60-90 plan", 11]]],
 ];
 
@@ -752,7 +752,7 @@ PAGES.approvals = async () => {
     sec("2. Outreach messages → prospects", q.messages.length, "Approve each message before it can be sent. Edits are made on the Outreach page and need approval again.",
       q.messages.length ? `<table><tr><th>To</th><th>Step</th><th>Message</th><th></th></tr>${q.messages.slice(0, 40).map((m) => `<tr><td><b>${esc(m.contact_name)}</b><div class="small muted">${esc(m.account_name)}</div></td><td class="small">${m.n} · ${esc(m.channel)}</td>
         <td class="small">${m.subject ? `<b>${esc(m.subject)}</b><br>` : ""}${esc(m.body.slice(0, 160))}${m.body.length > 160 ? "…" : ""}</td>
-        <td><div class="row">${can("approve") ? `<button class="btn sm ok" data-act="approvestep" data-id="${m.sequence_id}" data-n="${m.n}">✓ Approve</button>` : ""}<a class="btn sm" href="#/outreach">Edit</a></div></td></tr>`).join("")}</table>${q.messages.length > 40 ? `<p class="small faint">Showing 40 of ${q.messages.length}.</p>` : ""}` : '<p class="muted small">Nothing waiting.</p>') +
+        <td><div class="row">${can("approve") ? `<button class="btn sm ok" data-act="approvestep" data-id="${m.sequence_id}" data-n="${m.n}">✓ Approve</button>` : ""}</div></td></tr>`).join("")}</table>${q.messages.length > 40 ? `<p class="small faint">Showing 40 of ${q.messages.length}.</p>` : ""}` : '<p class="muted small">Nothing waiting.</p>') +
     sec("3. Sales handover cards → sales", q.handovers.length, "Check the card (sources, contacts, approach) before sales acts on it. Approved cards appear as approved on the Sales handover page.",
       q.handovers.length ? `<table><tr><th>Lead</th><th>Card</th><th></th></tr>${q.handovers.map((h) => `<tr><td><b>${esc(h.contact_name)}</b><div class="small muted">${esc(h.account_name)}</div></td>
         <td class="small">${(h.signals || []).length} signals · ${(h.contacts || []).length} contacts · ${(h.discovery_questions || []).length} questions<div class="faint">${esc((h.recommended_approach || "").slice(0, 140))}…</div></td>
@@ -912,7 +912,7 @@ PAGES.tracker = async () => {
       <div class="card kpi"><div class="l">On hold</div><div class="v" style="color:var(--warn)">${c.parked}</div></div>
       <div class="card kpi"><div class="l">Rejected</div><div class="v" style="color:var(--bad)">${c.rejected}</div><div class="small faint">${Object.entries(t.reject_reasons).map(([k, v]) => esc(k) + ": " + v).join(" · ")}</div></div></div>
     <div class="grid g4" style="margin-bottom:12px">
-      <div class="card kpi"><div class="l">Outreach: EvolvWorks helping</div><div class="v">${c.outreach_evolvworks}</div><div class="small faint"><a href="#/outreach">Outreach queue →</a></div></div>
+      <div class="card kpi"><div class="l">Outreach: EvolvWorks helping</div><div class="v">${c.outreach_evolvworks}</div></div>
       <div class="card kpi"><div class="l">Outreach: RM doing it</div><div class="v">${c.outreach_self}</div></div>
       <div class="card kpi"><div class="l">Awaiting EvolvWorks review</div><div class="v">${c.draft}</div><div class="small faint">${c.approved ? `${c.approved} approved, awaiting <a href="#/allocation">RM allocation</a>` : `<a href="#/approvals">Human approval →</a>`}</div></div>
       <div class="card kpi"><div class="l">Not pushed (held back)</div><div class="v">${c.withheld}</div></div></div>
