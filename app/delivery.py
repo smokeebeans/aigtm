@@ -639,7 +639,7 @@ def render_newsletter(tenant, rm, briefs, base_url, style="rich", live_buttons=T
                    % (F, "#f7f5ff" if rich else "#fafafa", line, muted, _e(tpl.get("to_name") or "the contact"), ink, _e(tpl["subject"]), ink,
                       _e(tpl["body"]), mailto, accent))
         actions = ('<div style="margin-top:14px">%s%s%s</div><div style="%sfont-size:12px;color:%s">Accept lets you choose: EvolvWorks helps with the outreach, or you do it yourself.</div>'
-                   % (button(link + "?a=actioned", "&#10003; Accept", "#ffffff", "#1f8a4c", "#1f8a4c"),
+                   % (button(link + "?a=actioned", "&#10003; Accept", "#17663a", "#e3f4ea", "#9fd4b4"),
                       button(link + "?a=parked", "Hold", "#a86400", "#fdf1dc", "#f3d9a6"),
                       button(link + "?a=rejected", "Reject", "#c0352b", "#fbe6e4", "#f1c4bf"), F, muted))
         body = (head + title + para("What happened.", b.get("what_happened")) + para("Why it matters.", b.get("why_it_matters"))
