@@ -1008,7 +1008,9 @@ def dispatch_log(tenant, country=None):
         if country and not any(E.country_match(b.get("country"), country) for b in items):
             continue
         answered = sum(1 for b in items if b["status"] in ("actioned", "parked", "rejected"))
-        opened = d.get("opened_at") or min([b["opened_at"] for b in items if b.get("opened_at")] or [0]) or None
+        since = d.get("sent_at") or d.get("created_at") or 0  # only opens after this email went out count
+        opened = d.get("opened_at") or min([b["opened_at"] for b in items if (b.get("opened_at") or 0) >= since]
+                                           + [b["response"]["at"] for b in items if (b.get("response") or {}).get("at", 0) >= since] or [0]) or None
         out.append({k: d.get(k) for k in ("id", "rm_user_id", "rm_email", "rm_name", "subject", "accounts", "via", "sent_at", "sent_by", "prepared_by",
                                           "created_at", "status", "events", "follow_up", "views", "view_url")}
                    | {"status_label": DISPATCH_STATUS.get(d["status"], d["status"]), "items": len(items), "answered": answered, "opened_at": opened,
