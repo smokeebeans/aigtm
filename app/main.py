@@ -766,6 +766,27 @@ def add_member(request: Request, p: dict = Body(...)):
     return {"ok": True}
 
 
+@app.patch("/api/members/{uid}")
+def rename_member(request: Request, uid: str, p: dict = Body(...)):
+    """Change how a member's name is shown (e.g. RMs by first name only). Updates the name on their records too."""
+    c = ctx(request)
+    c.need("members")
+    name = (p.get("name") or "").strip()[:80]
+    if not name:
+        raise HTTPException(400, "Enter a name")
+    if not db.one("SELECT role FROM memberships WHERE user_id=? AND tenant_id=?", (uid, c.tid)):
+        raise HTTPException(404, "Not a member of this workspace")
+    db.execute("UPDATE users SET name=? WHERE id=?", (name, uid))
+    n = 0
+    for kind in ("brief", "dispatch"):
+        for r in db.find(c.tid, kind, limit=5000):
+            if r.get("rm_user_id") == uid and r.get("rm_name") != name:
+                db.update(c.tid, r["id"], {"rm_name": name})
+                n += 1
+    db.audit(c.tid, c.user, "member_renamed", None, uid, {"name": name, "records": n})
+    return {"ok": True, "records_updated": n}
+
+
 @app.delete("/api/members/{uid}")
 def remove_member(request: Request, uid: str):
     c = ctx(request)
