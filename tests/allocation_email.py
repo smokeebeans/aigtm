@@ -63,7 +63,7 @@ d = call("GET", "/api/director")
 j = [x for x in d["journeys"] if x["id"] == b["id"]][0]
 assert j["rm_emails"][-1]["note"] == "sent from Outlook" and j["instructions"][-1]["text"] == "Add the CFO as a contact"
 assert d["kotak"]["emails_sent_by_rm"] >= 1 and d["evolvworks"]["instructions_open"] >= 1
-assert any(f["what"] == "RM instruction" and f["side"] == "rm" for f in d["feed"])
+assert any(f["what"] == "RM gave an instruction" and f["side"] == "rm" for f in d["feed"])
 n = len(j["instructions"]) - 1
 call("POST", "/api/briefs/%s/instruction/%d/done" % (b["id"], n))
 assert [x for x in call("GET", "/api/director")["journeys"] if x["id"] == b["id"]][0]["instructions"][n]["done"]
