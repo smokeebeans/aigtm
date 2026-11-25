@@ -532,6 +532,14 @@ RM_ACTIONS = {"rm_actioned": "Accepted", "rm_parked": "Put on hold", "rm_rejecte
               "rm_instruction": "Gave an instruction"}
 
 
+RM_EVENTS = {"opened", "accepted", "on hold", "rejected"}
+EVENT_LABELS = {"opened": "RM opened the opportunity", "accepted": "RM accepted", "on hold": "RM put it on hold", "rejected": "RM rejected",
+                "released": "Released to RM", "approved for allocation": "Approved (QC) for allocation", "not pushed to RM": "Held back (not pushed)",
+                "prepared": "Opportunity prepared", "emailed": "Emailed to RM", "newsletter prepared": "Added to the RM newsletter",
+                "resurfaced": "Back from hold", "instruction completed": "Completed RM instruction", "links checked": "Checked source links",
+                "RM sent email": "RM sent the outreach email", "RM instruction": "RM gave an instruction"}
+
+
 def director_overview(tenant, country=None):
     """One view for a director: EvolvWorks effort, what each RM received and did, and every opportunity's journey."""
     tid = tenant["id"]
@@ -607,8 +615,10 @@ def director_overview(tenant, country=None):
     feed = []
     for b in briefs:
         for h in b.get("history") or []:
-            side = "rm" if (h.get("by") in rm_emails or h["event"].startswith("RM") or h["event"] in ("accepted", "on hold", "rejected", "opened")) else "evolvworks"
-            feed.append({"at": h["at"], "side": side, "who": h.get("by"), "what": h["event"], "note": h.get("note", ""), "account": b.get("account_name"), "brief_id": b["id"]})
+            ev = h["event"]
+            side = "rm" if (ev.startswith("RM") or ev in RM_EVENTS) else ("system" if h.get("by") == "system" else "evolvworks")
+            feed.append({"at": h["at"], "side": side, "who": h.get("by"), "what": EVENT_LABELS.get(ev, ev[:1].upper() + ev[1:]), "note": h.get("note", ""),
+                         "account": b.get("account_name"), "brief_id": b["id"]})
     seen = {(round(f["at"]), f["what"]) for f in feed}
     for a in db.query("SELECT user_email, action, kind, detail, at FROM audit WHERE tenant_id=? ORDER BY at DESC LIMIT 400", (tid,)):
         if a["action"] in EVOLV_ACTIONS and a["action"] not in ("brief_released", "brief_approved") and (round(a["at"]), a["action"]) not in seen:
