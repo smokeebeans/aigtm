@@ -556,7 +556,7 @@ EVENT_LABELS = {"opened": "RM opened the opportunity", "accepted": "RM accepted"
                 "released": "Released to RM", "reassigned": "Reassigned to another RM", "approved for allocation": "Approved (QC) for allocation", "not pushed to RM": "Held back (not pushed)",
                 "prepared": "Opportunity prepared", "emailed": "Emailed to RM", "newsletter prepared": "Added to the RM newsletter",
                 "resurfaced": "Back from hold", "instruction completed": "Completed RM instruction", "links checked": "Checked source links",
-                "RM sent email": "RM sent the outreach email", "RM instruction": "RM gave an instruction"}
+                "RM sent email": "RM sent the outreach email", "emailed": "Email sent to RM", "RM instruction": "RM gave an instruction"}
 
 
 def director_overview(tenant, country=None):
@@ -584,6 +584,9 @@ def director_overview(tenant, country=None):
         "instructions_open": sum(1 for b in briefs for i in (b.get("instructions") or []) if not i.get("done")),
         "instructions_done": sum(1 for b in briefs for i in (b.get("instructions") or []) if i.get("done")),
     }
+    dsp = db.find(tid, "dispatch", limit=1000)
+    evolv.update(emails_sent=sum(1 for d in dsp if d.get("sent_at")), emails_confirmed=sum(1 for d in dsp if d["status"] == "confirmed"),
+                 emails_not_received=sum(1 for d in dsp if d["status"] == "not_received"), emails_opened=sum(1 for d in dsp if d.get("opened_at")))
     kotak = {
         "received": len(sent), "opened": sum(1 for b in sent if b.get("opened_at")),
         "accepted": sum(1 for b in sent if b["status"] == "actioned"), "on_hold": sum(1 for b in sent if b["status"] == "parked"),
@@ -774,7 +777,7 @@ def _fmt_day(ts):
     return time.strftime("%d %b %Y", time.gmtime(ts)) if ts else ""
 
 
-def render_newsletter(tenant, rm, briefs, base_url, style="rich", live_buttons=True):
+def render_newsletter(tenant, rm, briefs, base_url, style="rich", live_buttons=True, view_url=None):
     """The RM's intelligence email. style: 'rich' (visual) or 'simple' (plain business).
     live_buttons=False points the action buttons at the RM inbox (for shareable previews)."""
     rich = style != "simple"
@@ -850,6 +853,9 @@ def render_newsletter(tenant, rm, briefs, base_url, style="rich", live_buttons=T
         wrap = '<div style="background:#ffffff;padding:24px 16px"><div style="max-width:640px;margin:0 auto">%s%s%s</div></div>'
     footer = ('<div style="%sfont-size:12px;line-height:1.5;color:#8e89a3;padding:14px 4px">Your responses are recorded in the %s workspace and shown to management in the intelligence tracker. '
               'Confidential: prepared for %s only. Reply to this email if anything looks wrong.</div>%s' % (F, _e(tenant["name"]), _e(client), pixel))
+    if view_url:  # tracked link: works even when the email client blocks images (open pixel)
+        header = ('<div style="%sfont-size:12px;color:%s;text-align:right;padding:0 4px 8px">Trouble reading this? <a href="%s" style="color:%s">View it in your browser</a></div>'
+                  % (F, muted, _e(view_url), accent)) + header
     return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Opportunity intelligence</title></head><body style="margin:0">' + (wrap % (header, "".join(cards), footer)) + "</body></html>"
 
 
@@ -890,6 +896,128 @@ def send_newsletters(tenant, user, base_url, rm_user_id=None):
         db.audit(tid, user, "newsletter_sent" if sent else "newsletter_prepared", "newsletter", nl["id"], {"rm": rm["email"], "items": len(items), "error": error})
         results.append({"rm": rm["email"], "items": len(items), "sent": sent, "error": error, "newsletter_id": nl["id"]})
     return results
+
+
+# ------------------------------------------------------------------ RM email log (every email to an RM is a tracked record)
+
+DISPATCH_STATUS = {"prepared": "Prepared, not sent yet", "sent": "Sent", "confirmed": "RM confirmed receipt", "not_received": "Not received: follow up"}
+
+
+def _dispatch_items(tenant, rm_user_id, country=None):
+    ids = E.account_ids_for(tenant["id"], country)
+    items = [b for b in db.find(tenant["id"], "brief", limit=2000) if b.get("rm_user_id") == rm_user_id and b.get("token")
+             and b["status"] in ("released", "delivered", "parked") and E.in_market(b, ids)]
+    live_view(tenant, items)
+    accounts = {a["id"]: a for a in db.find(tenant["id"], "account", limit=5000)}
+    for b in items:
+        sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
+        b["score"], b["tier"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier"))
+    items.sort(key=lambda b: -(b.get("score") or 0))
+    return items
+
+
+def _dev(d, event, by, note=""):
+    return list(d.get("events") or []) + [{"at": time.time(), "event": event, "by": by, "note": note}]
+
+
+def prepare_dispatch(tenant, user, rm_user_id, base_url, country=None, brief_ids=None):
+    """Build the RM's email (only their open items) and keep it as a record, so sending and delivery can be tracked."""
+    rm = _user(rm_user_id)
+    if not rm:
+        raise ValueError("Choose an RM")
+    items = _dispatch_items(tenant, rm_user_id, country)
+    if brief_ids:
+        items = [b for b in items if b["id"] in set(brief_ids)]
+    if not items:
+        raise ValueError("%s has no open opportunities to send" % (rm["name"] or rm["email"]))
+    token = secrets.token_urlsafe(18)
+    view_url = "%s/v/%s" % (base_url.rstrip("/"), token)
+    html_body = render_newsletter(tenant, rm, items, base_url.rstrip("/"), style=settings(tenant)["email_style"], view_url=view_url)
+    subject = "%d validated opportunit%s for you: %s" % (len(items), "y" if len(items) == 1 else "ies", (tenant["config"].get("company") or {}).get("name") or tenant["name"])
+    d, _ = db.put(tenant["id"], "dispatch", {"rm_user_id": rm_user_id, "rm_email": rm["email"], "rm_name": rm["name"], "subject": subject, "html": html_body,
+                                             "brief_ids": [b["id"] for b in items], "accounts": [b.get("account_name") for b in items], "token": token,
+                                             "view_url": view_url, "prepared_by": user["email"], "events": [{"at": time.time(), "event": "prepared", "by": user["email"], "note": ""}],
+                                             "views": 0}, status="prepared")
+    db.audit(tenant["id"], user, "dispatch_prepared", "dispatch", d["id"], {"rm": rm["email"], "items": len(items)})
+    return d
+
+
+def dispatch_sent(tenant, user, dispatch_id, via="gmail", note="", sent_at=None):
+    """Record that the email went out (from the app, or from Gmail / Outlook by the EvolvWorks team)."""
+    tid = tenant["id"]
+    d = db.get(tid, dispatch_id, "dispatch")
+    if not d:
+        raise ValueError("Not found")
+    at = float(sent_at) if sent_at else time.time()
+    label = {"app": "the app", "gmail": "Gmail", "outlook": "Outlook"}.get(via, via)
+    db.update(tid, d["id"], {"via": via, "sent_at": at, "sent_by": user["email"], "events": _dev(d, "sent", user["email"], "via %s%s" % (label, (": " + note) if note else ""))},
+              status="sent")
+    for bid in d["brief_ids"]:
+        b = db.get(tid, bid, "brief")
+        if b and b["status"] in ("released", "delivered"):
+            db.update(tid, bid, {"delivered_at": at, "dispatch_id": d["id"], "history": _hist(b, "emailed", user["email"], "to %s via %s" % (d["rm_email"], label))},
+                      status="delivered")
+    db.audit(tid, user, "dispatch_sent", "dispatch", d["id"], {"via": via, "rm": d["rm_email"]})
+    return db.get(tid, d["id"])
+
+
+def dispatch_delivery(tenant, user, dispatch_id, outcome, note=""):
+    """Delivery follow-up: the RM confirmed they got it, or it did not arrive (junk / quarantine / blocked)."""
+    tid = tenant["id"]
+    d = db.get(tid, dispatch_id, "dispatch")
+    if not d:
+        raise ValueError("Not found")
+    if outcome not in ("confirmed", "not_received"):
+        raise ValueError("Unknown outcome")
+    patch = {"events": _dev(d, "receipt confirmed" if outcome == "confirmed" else "not received", user["email"], note)}
+    if outcome == "not_received":
+        patch["follow_up"] = {"note": note or "Ask the RM to check junk / quarantine, or have IT allow the sender", "open": True, "at": time.time()}
+    elif d.get("follow_up"):
+        patch["follow_up"] = dict(d["follow_up"], open=False, closed_at=time.time())
+    db.update(tid, d["id"], patch, status=outcome)
+    db.audit(tid, user, "dispatch_" + outcome, "dispatch", d["id"], {"note": note})
+    return db.get(tid, d["id"])
+
+
+def find_dispatch(token):
+    if not token or len(token) < 20:
+        return None, None
+    rows = db.query("SELECT tenant_id, id FROM records WHERE kind='dispatch' AND data LIKE ?", ('%"token": "' + token.replace("%", "") + '"%',))
+    if len(rows) != 1:
+        return None, None
+    tenant = db.get_tenant(rows[0]["tenant_id"])
+    return tenant, db.get(tenant["id"], rows[0]["id"], "dispatch")
+
+
+def dispatch_viewed(tenant, d):
+    first = not d.get("opened_at")
+    db.update(tenant["id"], d["id"], {"opened_at": d.get("opened_at") or time.time(), "views": (d.get("views") or 0) + 1,
+                                      "events": _dev(d, "opened (view in browser)", d["rm_email"]) if first else d.get("events")})
+    for bid in d["brief_ids"]:
+        b = db.get(tenant["id"], bid, "brief")
+        if b:
+            mark_opened(tenant, b, "view in browser")
+
+
+def dispatch_log(tenant, country=None):
+    tid = tenant["id"]
+    briefs = {b["id"]: b for b in db.find(tid, "brief", limit=5000)}
+    out = []
+    for d in db.find(tid, "dispatch", limit=500):
+        items = [briefs[i] for i in d["brief_ids"] if i in briefs]
+        if country and not any(E.country_match(b.get("country"), country) for b in items):
+            continue
+        answered = sum(1 for b in items if b["status"] in ("actioned", "parked", "rejected"))
+        opened = d.get("opened_at") or min([b["opened_at"] for b in items if b.get("opened_at")] or [0]) or None
+        out.append({k: d.get(k) for k in ("id", "rm_user_id", "rm_email", "rm_name", "subject", "accounts", "via", "sent_at", "sent_by", "prepared_by",
+                                          "created_at", "status", "events", "follow_up", "views", "view_url")}
+                   | {"status_label": DISPATCH_STATUS.get(d["status"], d["status"]), "items": len(items), "answered": answered, "opened_at": opened,
+                      "decisions": [{"account": b.get("account_name"), "status": b["status"]} for b in items]})
+    rms = db.query("SELECT u.id, u.email, u.name FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=? AND m.role='sales' ORDER BY u.name", (tid,))
+    pending = [{"rm_user_id": r["id"], "rm": r["name"] or r["email"], "email": r["email"], "open_items": len(_dispatch_items(tenant, r["id"], country)),
+                "not_emailed": sum(1 for b in _dispatch_items(tenant, r["id"], country) if not b.get("delivered_at"))} for r in rms]
+    return {"dispatches": out, "rms": pending, "statuses": DISPATCH_STATUS, "smtp": smtp_configured(tenant),
+            "open_follow_ups": sum(1 for d in out if (d.get("follow_up") or {}).get("open"))}
 
 
 # ------------------------------------------------------------------ management tracking

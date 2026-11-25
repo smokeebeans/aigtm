@@ -843,9 +843,31 @@ AFTER.allocation = () => {
 
 function allocHead(tab, actions) {
   return head("RM allocation & overview", "Director view of everything between the EvolvWorks team and the Kotak RMs: what was found and checked, who received what, what each RM decided and did, and their instructions.", actions || "") +
-    `<div class="tabs">${[["overview", "Director overview"], ["queue", "Allocation queue & meetings"]].map(([k, l]) => `<a href="#/allocation/${k}" class="${tab === k ? "on" : ""}">${l}</a>`).join("")}</div>`;
+    `<div class="tabs">${[["overview", "Director overview"], ["emails", "Emails to RMs"], ["queue", "Allocation queue & meetings"]].map(([k, l]) => `<a href="#/allocation/${k}" class="${tab === k ? "on" : ""}">${l}</a>`).join("")}</div>`;
 }
-PAGES.allocation = async () => (S.arg === "queue" ? allocQueue() : directorOverview());
+PAGES.allocation = async () => (S.arg === "queue" ? allocQueue() : S.arg === "emails" ? rmEmails() : directorOverview());
+const DSP = { prepared: ["warn", "Prepared, not sent"], sent: ["info", "Sent"], confirmed: ["ok", "RM confirmed receipt"], not_received: ["bad", "Not received: follow up"] };
+async function rmEmails() {
+  const d = await api("/api/dispatches" + cq("?"));
+  const viaL = { app: "the app", gmail: "Gmail", outlook: "Outlook" };
+  return allocHead("emails") +
+    `<p class="small muted" style="margin:0 0 10px">Every email to an RM is tracked here: prepared → sent (from the app, or from Gmail / Outlook) → opened → RM confirmed receipt (or not received → follow up) → items answered. Opens are recorded when the RM clicks “View it in your browser” or any Accept / Hold / Reject button, because many email clients block tracking images.</p>` +
+    (d.open_follow_ups ? `<div class="banner">${d.open_follow_ups} email(s) not received by the RM. Ask them to check junk / quarantine, or ask the client's IT to allow the sender, then resend.</div>` : "") +
+    (d.smtp ? "" : `<div class="banner info">Email sending from the app is not set up, so the team sends from Gmail or Outlook: <b>Prepare email</b> → <b>Copy email</b> → paste into a new message → <b>Mark as sent</b>. ${can("configure") ? `<a href="#/governance/email">Set up sending from the app →</a>` : ""}</div>`) +
+    `<div class="card"><h2>RMs</h2><table><tr><th>RM</th><th class="num">Open items</th><th class="num">Not emailed yet</th><th></th></tr>${d.rms.map((r) => `<tr><td><b>${esc(r.rm)}</b><div class="small faint">${esc(r.email)}</div></td><td class="num">${r.open_items}</td><td class="num">${r.not_emailed ? `<b style="color:var(--warn)">${r.not_emailed}</b>` : 0}</td>
+      <td>${can("approve") && r.open_items ? `<div class="row"><button class="btn sm" data-act="prepdsp" data-rm="${r.rm_user_id}">Prepare email</button>${d.smtp ? `<button class="btn sm primary" data-act="prepdsp" data-rm="${r.rm_user_id}" data-send="1">Send from the app</button>` : ""}</div>` : ""}</td></tr>`).join("") || '<tr><td colspan="4" class="muted small">No RMs yet. Add them in Governance → Users &amp; roles (role: sales).</td></tr>'}</table></div>` +
+    `<div class="card tablewrap"><h2>Email log</h2>${d.dispatches.length ? `<table><tr><th>RM</th><th>Opportunities</th><th>Status</th><th>Sent</th><th>Opened</th><th>Answered</th><th></th></tr>${d.dispatches.map((x) => `<tr>
+      <td><b>${esc(x.rm_name || x.rm_email)}</b><div class="small faint">${esc(x.rm_email)}</div></td>
+      <td class="small">${x.decisions.map((b) => `${esc(b.account)} ${briefPill(b.status)}`).join("<br>")}</td>
+      <td>${P(...(DSP[x.status] || ["", x.status]))}${x.follow_up && x.follow_up.open ? `<div class="small" style="color:var(--bad)">${esc(x.follow_up.note)}</div>` : ""}</td>
+      <td class="small">${x.sent_at ? `${new Date(x.sent_at * 1000).toLocaleString()}<div class="faint">via ${esc(viaL[x.via] || x.via)} by ${esc(x.sent_by)}</div>` : '<span class="faint">not yet</span>'}</td>
+      <td class="small">${x.opened_at ? `${ago(x.opened_at)}${x.views ? `<div class="faint">${x.views} browser view(s)</div>` : ""}` : '<span class="faint">not yet</span>'}</td>
+      <td class="num"><b>${x.answered}/${x.items}</b></td>
+      <td><div class="row" style="flex-wrap:wrap;gap:4px"><a class="btn sm" href="/api/dispatches/${x.id}/html" target="_blank" rel="noopener">View</a>
+        ${can("approve") ? (x.status === "prepared" ? `<button class="btn sm" data-act="copydsp" data-id="${x.id}">Copy email</button><button class="btn sm ok" data-act="sentdsp" data-id="${x.id}">Mark as sent</button>${d.smtp ? `<button class="btn sm primary" data-act="sentdsp" data-id="${x.id}" data-via="app">Send now</button>` : ""}`
+          : `${x.status !== "confirmed" ? `<button class="btn sm ok" data-act="dlvdsp" data-id="${x.id}" data-o="confirmed">RM confirmed receipt</button>` : ""}${x.status !== "not_received" && x.status !== "confirmed" ? `<button class="btn sm bad" data-act="dlvdsp" data-id="${x.id}" data-o="not_received">Not received</button>` : ""}${x.status === "not_received" ? `<button class="btn sm" data-act="prepdsp" data-rm="${x.rm_user_id}">Prepare again</button>` : ""}`) : ""}</div>
+        <details class="small"><summary>${(x.events || []).length} events</summary>${(x.events || []).map((e) => `<div>${new Date(e.at * 1000).toLocaleString()} · <b>${esc(e.event)}</b> · ${esc(e.by)}${e.note ? " · " + esc(e.note) : ""}</div>`).join("")}</details></td></tr>`).join("")}</table>` : '<p class="muted small">No emails to RMs yet.</p>'}</div>`;
+}
 async function directorOverview() {
   const [d, mem] = await Promise.all([api("/api/director" + cq("?")), api("/api/delivery/members")]);
   const rmSel = (j) => `<select data-act-change="reassign" data-id="${j.id}" style="width:auto;font-size:12px;padding:3px 6px">${mem.members.map((m) => `<option value="${m.id}" ${m.id === j.rm_user_id ? "selected" : ""}>${esc(m.name || m.email)}${m.role === "sales" ? " (RM)" : ""}</option>`).join("")}</select>`;
@@ -861,7 +883,7 @@ async function directorOverview() {
       <div class="card"><h2>EvolvWorks team</h2><div class="grid g3">
         ${kpi("Signals verified", e.signals_verified)}${kpi("Decision makers verified", e.contacts_verified)}${kpi("Opportunities prepared", e.briefs_prepared, e.links_checked + " with links checked")}
         ${kpi("Sent to RMs", e.sent_to_rms)}${kpi("Waiting for EvolvWorks", e.awaiting_review + e.awaiting_allocation, `${e.awaiting_review} in review · ${e.awaiting_allocation} to allocate`, e.awaiting_review + e.awaiting_allocation ? "warn" : "")}${kpi("Held back", e.held_back)}
-        ${kpi("Outreach requested by RMs", e.outreach_requested)}${kpi("RM instructions open", e.instructions_open, e.instructions_done + " completed", e.instructions_open ? "warn" : "")}</div></div>
+        ${kpi("Emails to RMs", e.emails_sent, `<a href="#/allocation/emails">${e.emails_confirmed} confirmed · ${e.emails_not_received} not received</a>`, e.emails_not_received ? "bad" : "")}${kpi("Outreach requested by RMs", e.outreach_requested)}${kpi("RM instructions open", e.instructions_open, e.instructions_done + " completed", e.instructions_open ? "warn" : "")}</div></div>
       <div class="card"><h2>${esc(d.client)} RMs</h2><div class="grid g3">
         ${kpi("Received", k.received, k.opened + " opened")}${kpi("Accepted", k.accepted, "", "ok")}${kpi("On hold", k.on_hold, "", "warn")}
         ${kpi("Rejected", k.rejected, "", "bad")}${kpi("Waiting for RM", k.waiting, "", k.waiting ? "warn" : "")}${kpi("Emails sent by RMs", k.emails_sent_by_rm)}
@@ -1376,6 +1398,21 @@ const ACT = {
   emailsent: (el) => guard(async () => { const note = prompt(`Record that you sent the email${el.dataset.to ? " to " + el.dataset.to : ""}. Optional note (e.g. "sent from Outlook, cc'd my team lead"):`, ""); if (note === null) return; await post(`/api/briefs/${el.dataset.id}/email-sent`, { to: el.dataset.to, note }); toast("Recorded: email sent"); render(); }),
   rminstruct: (el) => guard(async () => { const text = prompt("Instruction to the EvolvWorks team (e.g. “Add the CFO as a contact”, “Draft a follow-up for after Diwali”):"); if (!text) return; await post(`/api/briefs/${el.dataset.id}/instruction`, { text }); toast("Instruction sent to the EvolvWorks team"); render(); }),
   insdone: (el) => guard(async () => { await post(`/api/briefs/${el.dataset.id}/instruction/${el.dataset.i}/done`); toast("Marked done"); render(); }),
+  prepdsp: (el) => guard(async () => { const r = await post("/api/dispatches", { rm_user_id: el.dataset.rm, country: S.country || null, send: !!el.dataset.send }); toast(r.status === "sent" ? "Sent from the app and logged" : "Email prepared: copy it into Gmail or Outlook, then Mark as sent"); render(); }),
+  copydsp: (el) => guard(async () => {
+    const html = await fetch(`/api/dispatches/${el.dataset.id}/html`).then((r) => r.text());
+    try { await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([el.closest("tr").querySelector("td").innerText], { type: "text/plain" }) })]); toast("Email copied: paste it into a new Gmail or Outlook message"); }
+    catch (e) { window.open(`/api/dispatches/${el.dataset.id}/html`, "_blank", "noopener"); toast("Copy blocked by the browser: the email opened in a new tab, select all and copy it there", true); }
+  }),
+  sentdsp: (el) => guard(async () => {
+    let via = el.dataset.via, note = "";
+    if (via !== "app") { via = (prompt("Sent from which mailbox? Type gmail or outlook", "gmail") || "").trim().toLowerCase(); if (!via) return; if (!["gmail", "outlook"].includes(via)) return toast("Type gmail or outlook", true); note = prompt("Optional note (e.g. sent from vishal@evolvworks.ai)", "") || ""; }
+    await post(`/api/dispatches/${el.dataset.id}/sent`, { via, note }); toast("Logged as sent"); render();
+  }),
+  dlvdsp: (el) => guard(async () => {
+    const o = el.dataset.o; const note = prompt(o === "confirmed" ? "How did the RM confirm? (optional, e.g. 'replied', 'said so on a call')" : "What happened? (e.g. 'in quarantine', 'not in inbox or junk')", "");
+    if (note === null) return; await post(`/api/dispatches/${el.dataset.id}/delivery`, { outcome: o, note }); toast(o === "confirmed" ? "Receipt confirmed" : "Marked not received: follow-up open"); render();
+  }),
   genplan: () => startJob(post("/api/plan/generate"), "Generating plan"),
 };
 const ACT_CHANGE = {

@@ -961,6 +961,74 @@ def brief_reassign(request: Request, bid: str, p: dict = Body(...)):
         raise HTTPException(400, str(e))
 
 
+@app.get("/api/dispatches")
+def list_dispatches(request: Request, country: str = None):
+    c = ctx(request)
+    if c.role == "sales":
+        raise HTTPException(403, "For the EvolvWorks team")
+    return D.dispatch_log(c.tenant, country)
+
+
+@app.post("/api/dispatches")
+def create_dispatch(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("approve")
+    try:
+        d = D.prepare_dispatch(c.tenant, c.user, p.get("rm_user_id"), base_url(request), p.get("country"), p.get("brief_ids"))
+        if p.get("send") and D.smtp_configured(c.tenant):  # send straight from the app when email sending is set up
+            D.send_mail(c.tenant, d["rm_email"], d["subject"], d["html"], "Open this email in an HTML email client: %s" % d["view_url"])
+            d = D.dispatch_sent(c.tenant, c.user, d["id"], "app")
+        elif p.get("sent_via"):  # already sent from Gmail / Outlook (recorded after the fact)
+            d = D.dispatch_sent(c.tenant, c.user, d["id"], p["sent_via"], p.get("note", ""), p.get("sent_at"))
+        return {k: v for k, v in d.items() if k != "html"}
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/dispatches/{did}/html")
+def dispatch_html(request: Request, did: str):
+    c = ctx(request)
+    d = db.get(c.tid, did, "dispatch")
+    if not d:
+        raise HTTPException(404, "Not found")
+    return HTMLResponse(d["html"])
+
+
+@app.post("/api/dispatches/{did}/sent")
+def dispatch_mark_sent(request: Request, did: str, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")
+    try:
+        if p.get("via") == "app":
+            d = db.get(c.tid, did, "dispatch")
+            if not D.smtp_configured(c.tenant):
+                raise RuntimeError("Email sending is not set up yet (Governance → Email sending)")
+            D.send_mail(c.tenant, d["rm_email"], d["subject"], d["html"], "Open this email in an HTML email client: %s" % d["view_url"])
+        return {k: v for k, v in D.dispatch_sent(c.tenant, c.user, did, p.get("via") or "gmail", p.get("note", ""), p.get("sent_at")).items() if k != "html"}
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/dispatches/{did}/delivery")
+def dispatch_mark_delivery(request: Request, did: str, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("approve")
+    try:
+        return {k: v for k, v in D.dispatch_delivery(c.tenant, c.user, did, p.get("outcome"), p.get("note", "")).items() if k != "html"}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/v/{token}")
+def dispatch_view(token: str):
+    """Tracked 'view in browser' link: records the open even when the email client blocks images."""
+    tenant, d = D.find_dispatch(token)
+    if not d:
+        return HTMLResponse("<h2 style='font-family:Arial'>This email link is not valid.</h2>", status_code=404)
+    D.dispatch_viewed(tenant, d)
+    return HTMLResponse(d["html"], headers={"X-Robots-Tag": "noindex"})
+
+
 @app.post("/api/briefs/{bid}/approve")
 def approve_brief(request: Request, bid: str, p: dict = Body(default={})):
     c = ctx(request)

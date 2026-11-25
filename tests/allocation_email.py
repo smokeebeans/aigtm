@@ -83,3 +83,21 @@ from smoke_flow import op
 html = op.open(urllib.request.Request(BASE + "/api/newsletters/live?rm=" + rm["id"], headers={"x-aigtm": "1"})).read().decode()
 assert "Opportunity intelligence for Test RM" in html and b["token"] in html
 print("EMAIL-ONLY RM + REASSIGN PASSED")
+
+# 6. tracked RM emails (dispatch log)
+call("POST", "/api/briefs/%s/reassign" % b["id"], {"rm_user_id": rm["id"]})
+d = call("POST", "/api/dispatches", {"rm_user_id": rm["id"]})
+assert d["status"] == "prepared" and "html" not in d
+html = op.open(urllib.request.Request(BASE + "/api/dispatches/%s/html" % d["id"], headers={"x-aigtm": "1"})).read().decode()
+assert "/v/" + d["token"] in html and "View it in your browser" in html
+d = call("POST", "/api/dispatches/%s/sent" % d["id"], {"via": "gmail", "note": "t"})
+assert d["status"] == "sent" and call("GET", "/api/records/brief/" + b["id"])["status"] in ("delivered", "parked")
+urllib.request.urlopen(BASE + "/v/" + d["token"]).read()
+log = call("GET", "/api/dispatches")
+x = [y for y in log["dispatches"] if y["id"] == d["id"]][0]
+assert x["opened_at"] and x["views"] == 1, x
+call("POST", "/api/dispatches/%s/delivery" % d["id"], {"outcome": "not_received", "note": "quarantine"})
+assert call("GET", "/api/dispatches")["open_follow_ups"] >= 1
+call("POST", "/api/dispatches/%s/delivery" % d["id"], {"outcome": "confirmed"})
+assert call("GET", "/api/director")["evolvworks"]["emails_confirmed"] >= 1
+print("RM EMAIL LOG PASSED")
