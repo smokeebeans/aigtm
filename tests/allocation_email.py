@@ -68,3 +68,18 @@ n = len(j["instructions"]) - 1
 call("POST", "/api/briefs/%s/instruction/%d/done" % (b["id"], n))
 assert [x for x in call("GET", "/api/director")["journeys"] if x["id"] == b["id"]][0]["instructions"][n]["done"]
 print("DIRECTOR OVERVIEW PASSED")
+
+# 5. email-only RM, reassign, per-RM live email
+import random
+em = "rm%d@example.com" % random.randint(1, 10**9)
+call("POST", "/api/members", {"email": em, "name": "Test RM", "role": "sales"})
+call("POST", "/api/members", {"email": "x" + em, "role": "analyst"}, expect=400)  # non-RMs still need a password
+rm = [m for m in call("GET", "/api/delivery/members")["members"] if m["email"] == em][0]
+b = [x for x in call("GET", "/api/records/brief?limit=300")["items"] if x.get("token") and x["status"] in ("released", "delivered", "parked")][0]
+b2 = call("POST", "/api/briefs/%s/reassign" % b["id"], {"rm_user_id": rm["id"]})
+assert b2["rm_email"] == em and b2["token"] == b["token"]
+import urllib.request
+from smoke_flow import op
+html = op.open(urllib.request.Request(BASE + "/api/newsletters/live?rm=" + rm["id"], headers={"x-aigtm": "1"})).read().decode()
+assert "Opportunity intelligence for Test RM" in html and b["token"] in html
+print("EMAIL-ONLY RM + REASSIGN PASSED")

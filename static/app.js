@@ -847,7 +847,8 @@ function allocHead(tab, actions) {
 }
 PAGES.allocation = async () => (S.arg === "queue" ? allocQueue() : directorOverview());
 async function directorOverview() {
-  const d = await api("/api/director" + cq("?"));
+  const [d, mem] = await Promise.all([api("/api/director" + cq("?")), api("/api/delivery/members")]);
+  const rmSel = (j) => `<select data-act-change="reassign" data-id="${j.id}" style="width:auto;font-size:12px;padding:3px 6px">${mem.members.map((m) => `<option value="${m.id}" ${m.id === j.rm_user_id ? "selected" : ""}>${esc(m.name || m.email)}${m.role === "sales" ? " (RM)" : ""}</option>`).join("")}</select>`;
   const e = d.evolvworks, k = d.kotak, side = S.filters.director || "all";
   const kpi = (l, v, sub, color) => `<div class="card kpi"><div class="l">${l}</div><div class="v" ${color ? `style="color:var(--${color})"` : ""}>${v}</div>${sub ? `<div class="small faint">${sub}</div>` : ""}</div>`;
   const funnel = [["Signals verified", e.signals_verified], ["Opportunities prepared", e.briefs_prepared], ["Sent to RMs", e.sent_to_rms], ["Opened by RM", k.opened],
@@ -872,7 +873,7 @@ async function directorOverview() {
       ${d.journeys.map((j) => `<tr><td><a href="#/account/${j.account_id}"><b>${esc(j.account_name)}</b></a><div class="small faint">${esc((j.headline || "").slice(0, 80))}</div>${j.reviewer ? `<div class="small faint">checked by ${esc(j.reviewer)}</div>` : ""}</td>
         <td class="num">${tierPill(j.tier)}<div><b>${j.score ?? "—"}</b></div></td>
         <td style="white-space:nowrap">${j.steps.map(dot).join("")}<div>${j.status === "withheld" ? P("", "Not pushed") : briefPill(j.status)}</div>${j.withheld_note ? `<div class="small faint">${esc(j.withheld_note)}</div>` : ""}</td>
-        <td class="small">${esc(j.rm || "—")}${j.allocated_via ? `<div class="faint">${esc({ weekly: "weekly review", meeting: "sales meeting", live: "allocated live" }[j.allocated_via] || "")}</div>` : ""}</td>
+        <td class="small">${j.released && can("approve") ? rmSel(j) : esc(j.rm || "—")}${j.allocated_via ? `<div class="faint">${esc({ weekly: "weekly review", meeting: "sales meeting", live: "allocated live" }[j.allocated_via] || "")}</div>` : ""}</td>
         <td class="small">${j.decision ? `<b>${esc(j.decision.label)}</b>${j.decision.detail ? " · " + esc(j.decision.detail) : ""}${j.decision.outreach ? `<div>${esc(j.decision.outreach)}</div>` : ""}${j.decision.note ? `<div class="faint">“${esc(j.decision.note)}”</div>` : ""}<div class="faint">${esc(j.decision.by)} via ${esc(j.decision.via)}, ${ago(j.decision.at)}</div>` : '<span class="faint">—</span>'}</td>
         <td class="small">${j.rm_emails.length ? j.rm_emails.map((m) => `<div>✉ ${m.to ? "to " + esc(m.to) + ", " : ""}${ago(m.at)}${m.note ? `<div class="faint">${esc(m.note)}</div>` : ""}</div>`).join("") : '<span class="faint">—</span>'}</td>
         <td class="small">${j.instructions.length ? j.instructions.map((x, i) => `<div style="margin-bottom:4px">${x.done ? "✅" : "🟠"} ${esc(x.text)} <span class="faint">${esc(x.by)}, ${ago(x.at)}</span>${!x.done && can("approve") ? ` <button class="btn sm" data-act="insdone" data-id="${j.id}" data-i="${i}">Mark done</button>` : ""}${x.done ? `<div class="faint">done by ${esc(x.done_by)}</div>` : ""}</div>`).join("") : '<span class="faint">—</span>'}</td></tr>`).join("")}</table>` : '<p class="muted small">No opportunities yet.</p>'}</div>` +
@@ -1351,7 +1352,7 @@ const ACT = {
   decide: (el) => guard(async () => { const note = el.dataset.v === "accepted" ? (prompt("Optional note for the record:") || "") : prompt("Reason (required):"); if (note === null || (el.dataset.v !== "accepted" && !note)) return; await post(`/api/handovers/${el.dataset.id}/decide`, { decision: el.dataset.v, note }); toast("Decision recorded"); render(); }),
   addmember: () => modal(`<h2>Add a user to this workspace</h2><form id="mmf" class="stack"><div><label>Email</label><input name="email" type="email" required></div><div><label>Name</label><input name="name"></div>
     <div><label>Role</label><select name="role">${["viewer", "sales", "analyst", "admin", "owner"].map((r) => `<option>${r}</option>`).join("")}</select></div>
-    <div><label>Initial password (only for new users; share it privately)</label><input name="password" type="password" autocomplete="new-password" minlength="8"></div>
+    <div><label>Initial password (only for new users; share it privately). Leave blank for an RM who works from email only.</label><input name="password" type="password" autocomplete="new-password" minlength="8"></div>
     <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
     (m) => { m.querySelector("#mmf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/members", Object.fromEntries(new FormData(e.target))); closeModal(); toast("User added"); render(); }); }; }),
   rmmember: (el) => guard(async () => { if (confirm("Remove this user from the workspace?")) { await api(`/api/members/${el.dataset.id}`, { method: "DELETE" }); render(); } }),
@@ -1379,6 +1380,7 @@ const ACT = {
 };
 const ACT_CHANGE = {
   oppstatus: (el) => guard(async () => { await patch(`/api/records/opportunity/${el.dataset.id}`, { status: el.value }); render(); }),
+  reassign: (el) => guard(async () => { await post(`/api/briefs/${el.dataset.id}/reassign`, { rm_user_id: el.value }); toast("Reassigned to " + el.options[el.selectedIndex].text); render(); }),
   planstatus: (el) => guard(async () => { const p = S.cache.plan; p.phases[el.dataset.p].items[el.dataset.i].status = el.value; await patch(`/api/records/plan/${p.id}`, { phases: p.phases }); toast("Saved"); }),
 };
 AFTER.governance = ((prev) => () => {

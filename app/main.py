@@ -749,10 +749,16 @@ def add_member(request: Request, p: dict = Body(...)):
     if role == "owner" and c.role != "owner":
         raise HTTPException(403, "Only an owner can add owners")
     u = db.one("SELECT id FROM users WHERE email=?", (email,))
+    if "@" not in email:
+        raise HTTPException(400, "Enter a valid email address")
     if not u:
-        if len(p.get("password") or "") < 8:
+        pw = p.get("password") or ""
+        if not pw and role == "sales":
+            # Email-only RM: receives intelligence by email and responds from the email links; no app sign-in until a password is set.
+            pw = secrets.token_urlsafe(32)
+        elif len(pw) < 8:
             raise HTTPException(400, "New users need an initial password of at least 8 characters (share it with them privately)")
-        uid = auth.create_user(email, p.get("name") or email.split("@")[0], p["password"])
+        uid = auth.create_user(email, p.get("name") or email.split("@")[0], pw)
     else:
         uid = u["id"]
     auth.add_member(uid, c.tid, role)
@@ -945,6 +951,16 @@ def brief_instruction_done(request: Request, bid: str, idx: int):
         raise HTTPException(400, str(e))
 
 
+@app.post("/api/briefs/{bid}/reassign")
+def brief_reassign(request: Request, bid: str, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("approve")
+    try:
+        return D.reassign(c.tenant, c.user, bid, p.get("rm_user_id"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/briefs/{bid}/approve")
 def approve_brief(request: Request, bid: str, p: dict = Body(default={})):
     c = ctx(request)
@@ -1130,7 +1146,7 @@ def newsletter_share(request: Request, p: dict = Body(default={})):
     c.need("approve")
     style = "simple" if p.get("style") == "simple" else "rich"
     live = bool(p.get("live"))  # live: the buttons record real responses (for sending the email from another mailbox)
-    html = (newsletter_live(request, style=style, country=p.get("country")) if live else
+    html = (newsletter_live(request, style=style, country=p.get("country"), rm=p.get("rm_user_id")) if live else
             newsletter_preview(request, style=style, country=p.get("country"), live=0)).body.decode()
     token = secrets.token_urlsafe(18)
     rec, _ = db.put(c.tid, "newsletter", {"subject": "Shared %s (%s)" % ("live email" if live else "preview", style), "html": html, "share_token": token,
@@ -1169,21 +1185,22 @@ def newsletter_preview(request: Request, style: str = "rich", country: str = Non
 
 
 @app.get("/api/newsletters/live")
-def newsletter_live(request: Request, style: str = "rich", country: str = None):
+def newsletter_live(request: Request, style: str = "rich", country: str = None, rm: str = None):
     """The real RM email for released intelligence, with working Accept / Hold / Reject links (each click is tracked).
     Used to send the email from another mailbox (e.g. a connected Gmail) while SMTP is not set up."""
     c = ctx(request)
     c.need("approve")
     ids = E.account_ids_for(c.tid, country)
-    items = [b for b in db.find(c.tid, "brief", limit=200) if E.in_market(b, ids) and b.get("token") and b["status"] in ("released", "delivered", "parked")]
+    items = [b for b in db.find(c.tid, "brief", limit=200) if E.in_market(b, ids) and b.get("token") and b["status"] in ("released", "delivered", "parked")
+             and (not rm or b.get("rm_user_id") == rm)]
     D.live_view(c.tenant, items)
     accounts = {a["id"]: a for a in db.find(c.tid, "account", limit=5000)}
     for b in items:
         sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
         b["score"], b["tier"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier"))
     items.sort(key=lambda b: -(b.get("score") or 0))
-    rm = {"name": "Relationship Manager", "email": ""}
-    html = D.render_newsletter(c.tenant, rm, items, base_url(request), style="simple" if style == "simple" else "rich", live_buttons=True)
+    rmu = (D._user(rm) if rm else None) or {"name": "Relationship Manager", "email": ""}
+    html = D.render_newsletter(c.tenant, rmu, items, base_url(request), style="simple" if style == "simple" else "rich", live_buttons=True)
     db.audit(c.tid, c.user, "newsletter_exported", "brief", None, {"items": len(items), "style": style})
     return HTMLResponse(html)
 

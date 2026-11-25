@@ -260,6 +260,25 @@ def allocate(tenant, user, items, mode="weekly", attendees="", note="", held_on=
     return {"allocated": done, "errors": errors}
 
 
+def reassign(tenant, user, brief_id, rm_user_id):
+    """Move released intelligence to another RM (before or after they respond). The response links stay the same."""
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    if not b:
+        raise ValueError("Brief not found")
+    if not b.get("released_at"):
+        raise ValueError("Release it first (Human approval or RM allocation)")
+    if not db.one("SELECT role FROM memberships WHERE user_id=? AND tenant_id=?", (rm_user_id or "", tid)):
+        raise ValueError("That RM is not a member of this workspace")
+    rm = _user(rm_user_id)
+    db.update(tid, brief_id, {"rm_user_id": rm_user_id, "rm_email": rm["email"], "rm_name": rm["name"],
+                              "history": _hist(b, "reassigned", user["email"], "from %s to %s" % (b.get("rm_name") or b.get("rm_email"), rm["name"] or rm["email"]))})
+    if b.get("account_id"):
+        db.update(tid, b["account_id"], {"rm_user_id": rm_user_id})
+    db.audit(tid, user, "brief_reassigned", "brief", brief_id, {"rm": rm["email"]})
+    return db.get(tid, brief_id)
+
+
 # ------------------------------------------------------------------ RM response (comes back to the central system)
 
 def respond(tenant, brief, action, by, via="app", reason=None, note="", park_until=None, confirmation=None, outreach=None):
@@ -534,7 +553,7 @@ RM_ACTIONS = {"rm_actioned": "Accepted", "rm_parked": "Put on hold", "rm_rejecte
 
 RM_EVENTS = {"opened", "accepted", "on hold", "rejected"}
 EVENT_LABELS = {"opened": "RM opened the opportunity", "accepted": "RM accepted", "on hold": "RM put it on hold", "rejected": "RM rejected",
-                "released": "Released to RM", "approved for allocation": "Approved (QC) for allocation", "not pushed to RM": "Held back (not pushed)",
+                "released": "Released to RM", "reassigned": "Reassigned to another RM", "approved for allocation": "Approved (QC) for allocation", "not pushed to RM": "Held back (not pushed)",
                 "prepared": "Opportunity prepared", "emailed": "Emailed to RM", "newsletter prepared": "Added to the RM newsletter",
                 "resurfaced": "Back from hold", "instruction completed": "Completed RM instruction", "links checked": "Checked source links",
                 "RM sent email": "RM sent the outreach email", "RM instruction": "RM gave an instruction"}
@@ -605,7 +624,8 @@ def director_overview(tenant, country=None):
         ]
         journeys.append({"id": b["id"], "account_id": b.get("account_id"), "account_name": b.get("account_name"), "headline": b.get("headline"),
                          "score": sc.get("total", b.get("score")), "tier": sc.get("tier", b.get("tier")), "status": b["status"],
-                         "rm": b.get("rm_name") or b.get("rm_email"), "reviewer": b.get("reviewer") or b.get("approved_by"),
+                         "rm": b.get("rm_name") or b.get("rm_email"), "rm_user_id": b.get("rm_user_id"), "released": bool(b.get("released_at")),
+                         "reviewer": b.get("reviewer") or b.get("approved_by"),
                          "steps": [{"label": l, "done": d, "at": a} for l, d, a in steps],
                          "decision": ({"label": ACTIONS.get(r.get("action")), "detail": r.get("confirmation_label") or r.get("reason_label") or "",
                                        "outreach": r.get("outreach_label"), "note": r.get("note"), "by": r.get("by"), "via": r.get("via"), "at": r.get("at")} if r else None),
