@@ -114,7 +114,7 @@ const NAV = [
   ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3],
     ["accounts", "Accounts", 4], ["people", "Decision makers", 5], ["scoring", "Scoring", 6],
     ["leads", "Leads", 7], ["approvals", "Human approval · EvolvWorks", 8], ["handover", "Sales handover", 9]]],
-  ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation", "⇄"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
+  ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation & overview", "⇄"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
   ["Operate", [["governance", "Governance & stack", 10], ["planner", "30-60-90 plan", 11]]],
 ];
 
@@ -805,16 +805,15 @@ PAGES.review = async () => {
     (released.length ? `<div class="card"><table><tr><th>Intelligence</th><th>RM</th><th>Released by</th><th>When</th></tr>${released.map((b) => `<tr><td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td><td class="small">${esc(b.rm_name || b.rm_email)}</td><td class="small">${esc(b.reviewer)}</td><td class="small">${ago(b.released_at)}</td></tr>`).join("")}</table></div>` : `<p class="muted small">None. Everything released has been sent.</p>`);
 };
 
-PAGES.allocation = async () => {
+async function allocQueue() {
   const [a, mem] = await Promise.all([api("/api/allocation" + cq("?")), api("/api/delivery/members")]);
   S.cache.members = mem.members;
   const st = a.settings, weekly = st.allocation_mode === "weekly";
   const rmOpts = (sel) => `<option value="">Choose RM…</option>` + mem.members.map((m) => `<option value="${m.id}" ${sel === m.id ? "selected" : ""}>${esc(m.name || m.email)} (${esc(m.role)})</option>`).join("");
   const today = new Date().toISOString().slice(0, 10);
   const viaLabel = { weekly: "Weekly review", meeting: "Sales meeting", live: "Live release" };
-  return head("RM allocation", "Who gets each approved opportunity. Choose between allocating live at release, or in a weekly review / sales meeting where the team agrees the RM for each item.",
-    can("configure") ? `<select id="al_mode" style="width:auto">${Object.entries({ live: "Mode: live allocation", weekly: "Mode: weekly review" }).map(([k, l]) => `<option value="${k}" ${st.allocation_mode === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <select id="al_day" style="width:auto" ${weekly ? "" : "disabled"}>${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].map((d) => `<option ${st.allocation_day === d ? "selected" : ""}>${d}</option>`).join("")}</select>` : P("line", weekly ? "Weekly review" : "Live allocation")) +
+  return allocHead("queue", can("configure") ? `<select id="al_mode" style="width:auto">${Object.entries({ live: "Mode: live allocation", weekly: "Mode: weekly review" }).map(([k, l]) => `<option value="${k}" ${st.allocation_mode === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <select id="al_day" style="width:auto" ${weekly ? "" : "disabled"}>${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].map((d) => `<option ${st.allocation_day === d ? "selected" : ""}>${d}</option>`).join("")}</select>` : P("line", weekly ? "Weekly review" : "Live allocation"))  +
     `<div class="grid g2" style="margin-bottom:12px">
       <div class="card ${weekly ? "" : "selected"}" style="${weekly ? "" : "border-color:var(--accent)"}"><h2>Live allocation ${weekly ? "" : P("acc", "active")}</h2><p class="small muted">The EvolvWorks reviewer picks the RM at release (Human approval → Approve &amp; release). Fastest; suits a small RM team where ownership is obvious from the account.</p></div>
       <div class="card" style="${weekly ? "border-color:var(--accent)" : ""}"><h2>Weekly review ${weekly ? P("acc", "active") : ""}</h2><p class="small muted">Stage 1 approves items without an RM. In the weekly meeting (next: <b>${esc(a.next_meeting)}</b>) the team agrees who takes each one; allocating releases it to that RM's inbox. Suits larger teams and shared accounts.</p></div></div>` +
@@ -835,11 +834,51 @@ PAGES.allocation = async () => {
       <div class="card"><h2>Recently allocated</h2>${a.recent.length ? `<table>${a.recent.map((r) => `<tr><td><b>${esc(r.account_name)}</b><div class="small faint">${esc((r.headline || "").slice(0, 70))}</div></td><td class="small">${esc(r.rm_name || r.rm_email || "")}</td><td class="small">${esc(viaLabel[r.allocated_via] || "Live release")}<div class="faint">${ago(r.released_at)}</div></td><td>${briefPill(r.status)}</td></tr>`).join("")}</table>` : '<p class="muted small">Nothing allocated yet.</p>'}</div></div>`;
 };
 AFTER.allocation = () => {
+  const fs = document.getElementById("dv_side"); if (fs) fs.onchange = (e) => { S.filters.director = e.target.value; render(); };
   const save = (b) => guard(async () => { await api("/api/delivery/settings", { method: "PUT", body: b }); toast("Allocation mode saved"); render(); });
   const m = document.getElementById("al_mode"); if (m) m.onchange = (e) => save({ allocation_mode: e.target.value });
   const d = document.getElementById("al_day"); if (d) d.onchange = (e) => save({ allocation_day: e.target.value });
   const all = document.getElementById("al_all"); if (all) all.onchange = (e) => document.querySelectorAll(".al_pick").forEach((x) => { x.checked = e.target.checked; });
 };
+
+function allocHead(tab, actions) {
+  return head("RM allocation & overview", "Director view of everything between the EvolvWorks team and the Kotak RMs: what was found and checked, who received what, what each RM decided and did, and their instructions.", actions || "") +
+    `<div class="tabs">${[["overview", "Director overview"], ["queue", "Allocation queue & meetings"]].map(([k, l]) => `<a href="#/allocation/${k}" class="${tab === k ? "on" : ""}">${l}</a>`).join("")}</div>`;
+}
+PAGES.allocation = async () => (S.arg === "queue" ? allocQueue() : directorOverview());
+async function directorOverview() {
+  const d = await api("/api/director" + cq("?"));
+  const e = d.evolvworks, k = d.kotak, side = S.filters.director || "all";
+  const kpi = (l, v, sub, color) => `<div class="card kpi"><div class="l">${l}</div><div class="v" ${color ? `style="color:var(--${color})"` : ""}>${v}</div>${sub ? `<div class="small faint">${sub}</div>` : ""}</div>`;
+  const funnel = [["Signals verified", e.signals_verified], ["Opportunities prepared", e.briefs_prepared], ["Sent to RMs", e.sent_to_rms], ["Opened by RM", k.opened],
+    ["RM decided", k.accepted + k.on_hold + k.rejected], ["Accepted", k.accepted], ["Emails sent by RMs", k.emails_sent_by_rm]];
+  const dot = (st) => `<span title="${esc(st.label)}${st.at ? " · " + new Date(st.at * 1000).toLocaleString() : ""}" style="display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:3px;background:${st.done ? "var(--ok)" : "var(--line)"}"></span>`;
+  const feed = d.feed.filter((f) => side === "all" || f.side === side);
+  return allocHead("overview", `<a class="btn" href="#/tracker">Intelligence tracker</a>`) +
+    `<div class="flow" style="margin-bottom:14px">${funnel.map(([l, v]) => `<div class="step"><div class="l">${l}</div><div style="font-weight:700;font-size:20px">${v}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>
+    <div class="grid g2" style="margin-bottom:12px">
+      <div class="card"><h2>EvolvWorks team</h2><div class="grid g3">
+        ${kpi("Signals verified", e.signals_verified)}${kpi("Decision makers verified", e.contacts_verified)}${kpi("Opportunities prepared", e.briefs_prepared, e.links_checked + " with links checked")}
+        ${kpi("Sent to RMs", e.sent_to_rms)}${kpi("Waiting for EvolvWorks", e.awaiting_review + e.awaiting_allocation, `${e.awaiting_review} in review · ${e.awaiting_allocation} to allocate`, e.awaiting_review + e.awaiting_allocation ? "warn" : "")}${kpi("Held back", e.held_back)}
+        ${kpi("Outreach requested by RMs", e.outreach_requested)}${kpi("RM instructions open", e.instructions_open, e.instructions_done + " completed", e.instructions_open ? "warn" : "")}</div></div>
+      <div class="card"><h2>${esc(d.client)} RMs</h2><div class="grid g3">
+        ${kpi("Received", k.received, k.opened + " opened")}${kpi("Accepted", k.accepted, "", "ok")}${kpi("On hold", k.on_hold, "", "warn")}
+        ${kpi("Rejected", k.rejected, "", "bad")}${kpi("Waiting for RM", k.waiting, "", k.waiting ? "warn" : "")}${kpi("Emails sent by RMs", k.emails_sent_by_rm)}
+        ${kpi("RM doing own outreach", k.doing_own_outreach)}${kpi("Instructions given", k.instructions_given)}</div></div></div>` +
+    `<div class="card tablewrap" style="margin-bottom:12px"><h2>By relationship manager</h2>${d.rms.length ? `<table><tr><th>RM</th><th class="num">Received</th><th class="num">Opened</th><th class="num">Accepted</th><th class="num">On hold</th><th class="num">Rejected</th><th class="num">Waiting</th><th class="num">Emails sent</th><th class="num">EvolvWorks outreach</th><th class="num">Own outreach</th><th class="num">Instructions</th><th class="num">Response rate</th><th>Last activity</th></tr>
+      ${d.rms.map((r) => `<tr><td><b>${esc(r.rm)}</b><div class="small faint">${esc(r.email)}</div></td><td class="num">${r.received}</td><td class="num">${r.opened}</td><td class="num">${r.accepted}</td><td class="num">${r.on_hold}</td><td class="num">${r.rejected}</td><td class="num">${r.waiting}</td><td class="num">${r.emails_sent}</td><td class="num">${r.outreach_evolvworks}</td><td class="num">${r.outreach_self}</td><td class="num">${r.instructions}</td><td class="num">${r.response_rate}%</td><td class="small">${r.last_activity ? ago(r.last_activity) : "—"}</td></tr>`).join("")}</table>` : '<p class="muted small">Nothing sent to RMs yet.</p>'}</div>` +
+    `<div class="card tablewrap" style="margin-bottom:12px"><h2>Every opportunity, end to end</h2><p class="small muted" style="margin:0 0 8px">Dots: found &amp; verified · links checked · approved · sent to RM · opened · RM decision · action taken (email sent or outreach started). Hover a dot for the time.</p>
+      ${d.journeys.length ? `<table><tr><th>Opportunity</th><th class="num">Score</th><th>Journey</th><th>RM</th><th>RM decision</th><th>Emails sent by RM</th><th>RM instructions</th></tr>
+      ${d.journeys.map((j) => `<tr><td><a href="#/account/${j.account_id}"><b>${esc(j.account_name)}</b></a><div class="small faint">${esc((j.headline || "").slice(0, 80))}</div>${j.reviewer ? `<div class="small faint">checked by ${esc(j.reviewer)}</div>` : ""}</td>
+        <td class="num">${tierPill(j.tier)}<div><b>${j.score ?? "—"}</b></div></td>
+        <td style="white-space:nowrap">${j.steps.map(dot).join("")}<div>${j.status === "withheld" ? P("", "Not pushed") : briefPill(j.status)}</div>${j.withheld_note ? `<div class="small faint">${esc(j.withheld_note)}</div>` : ""}</td>
+        <td class="small">${esc(j.rm || "—")}${j.allocated_via ? `<div class="faint">${esc({ weekly: "weekly review", meeting: "sales meeting", live: "live" }[j.allocated_via] || "")}</div>` : ""}</td>
+        <td class="small">${j.decision ? `<b>${esc(j.decision.label)}</b>${j.decision.detail ? " · " + esc(j.decision.detail) : ""}${j.decision.outreach ? `<div>${esc(j.decision.outreach)}</div>` : ""}${j.decision.note ? `<div class="faint">“${esc(j.decision.note)}”</div>` : ""}<div class="faint">${esc(j.decision.by)} via ${esc(j.decision.via)}, ${ago(j.decision.at)}</div>` : '<span class="faint">—</span>'}</td>
+        <td class="small">${j.rm_emails.length ? j.rm_emails.map((m) => `<div>✉ ${m.to ? "to " + esc(m.to) + ", " : ""}${ago(m.at)}${m.note ? `<div class="faint">${esc(m.note)}</div>` : ""}</div>`).join("") : '<span class="faint">—</span>'}</td>
+        <td class="small">${j.instructions.length ? j.instructions.map((x, i) => `<div style="margin-bottom:4px">${x.done ? "✅" : "🟠"} ${esc(x.text)} <span class="faint">${esc(x.by)}, ${ago(x.at)}</span>${!x.done && can("approve") ? ` <button class="btn sm" data-act="insdone" data-id="${j.id}" data-i="${i}">Mark done</button>` : ""}${x.done ? `<div class="faint">done by ${esc(x.done_by)}</div>` : ""}</div>`).join("") : '<span class="faint">—</span>'}</td></tr>`).join("")}</table>` : '<p class="muted small">No opportunities yet.</p>'}</div>` +
+    `<div class="card"><div class="row between"><h2 style="margin:0">Activity: EvolvWorks ↔ RMs</h2><select id="dv_side" style="width:auto">${[["all", "Everyone"], ["evolvworks", "EvolvWorks team"], ["rm", "RMs"]].map(([v, l]) => `<option value="${v}" ${side === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      ${feed.length ? `<table style="margin-top:8px">${feed.slice(0, 80).map((f) => `<tr><td class="small" style="white-space:nowrap">${new Date(f.at * 1000).toLocaleString()}</td><td>${P(f.side === "rm" ? "info" : "acc", f.side === "rm" ? "RM" : "EvolvWorks")}</td><td class="small"><b>${esc(f.what)}</b>${f.account ? " · " + esc(f.account) : ""}${f.note ? `<div class="faint">${esc(f.note)}</div>` : ""}</td><td class="small muted">${esc(f.who || "")}</td></tr>`).join("")}</table>` : '<p class="muted small">No activity yet.</p>'}</div>`;
+}
 
 PAGES.inbox = async () => {
   const f = S.filters.inbox || (S.filters.inbox = { who: can("approve") ? "all" : "me", st: "open" });
@@ -881,14 +920,17 @@ function inboxCard(b) {
         <div class="card" style="padding:12px;margin-top:8px"><div class="tag-inf">Ready-to-use email${t.from_sequence ? " (from the approved sequence)" : ""}</div>
           <div style="margin:6px 0"><b>To:</b> ${esc(t.to_name || "")}${t.to_title ? ", " + esc(t.to_title) : ""}</div>
           <div><b>Subject:</b> ${esc(t.subject || "")}</div><div class="msg" style="margin-top:6px">${esc(t.body || "")}</div>
-          <div class="row" style="margin-top:8px"><a class="btn sm primary" href="${mailto}">Open in my email</a><button class="btn sm" data-act="copytpl" data-id="${b.id}">Copy email</button></div></div>
+          <div class="row" style="margin-top:8px"><a class="btn sm primary" href="${mailto}">Open in my email</a><button class="btn sm" data-act="copytpl" data-id="${b.id}">Copy email</button>${(b.rm_user_id === S.me.user.id || can("approve")) ? `<button class="btn sm ok" data-act="emailsent" data-id="${b.id}" data-to="${esc(t.to_name || "")}">✓ I sent this email</button>` : ""}</div>
+          ${(b.rm_emails || []).map((m) => `<div class="small" style="margin-top:4px;color:var(--ok)">✉ Sent${m.to ? " to " + esc(m.to) : ""} ${ago(m.at)} by ${esc(m.by)}${m.note ? ": " + esc(m.note) : ""}</div>`).join("")}</div>
       </div></div>
     ${resp ? `<div class="banner ${b.status === "actioned" ? "info" : ""}" style="margin:12px 0 0"><b>${ACT_LABEL[resp.action]}</b> by ${esc(resp.by)} via ${esc(resp.via)} ${ago(resp.at)}${resp.confirmation_label ? " · " + esc(resp.confirmation_label) : ""}${resp.outreach_label ? " · " + esc(resp.outreach_label) : ""}${resp.reason_label ? " · " + esc(resp.reason_label) : ""}${resp.park_until ? " · until " + fmtDate(resp.park_until) : ""}${resp.note ? ": " + esc(resp.note) : ""}${b.outreach && b.outreach.mode === "evolvworks" ? ` · <a href="#/outreach">see outreach</a>` : ""}</div>` : ""}
     ${(b.rm_user_id === S.me.user.id || can("approve")) ? `<div class="row" style="margin-top:12px">
       <button class="btn ok" data-act="rmrespond" data-id="${b.id}" data-v="actioned">✓ Accept</button>
       <button class="btn" data-act="rmrespond" data-id="${b.id}" data-v="parked">Hold</button>
       <button class="btn bad" data-act="rmrespond" data-id="${b.id}" data-v="rejected">Reject</button>
+      <button class="btn" data-act="rminstruct" data-id="${b.id}">✎ Instruction to EvolvWorks</button>
       <span class="small faint">One click: no note needed unless you want to add one.</span></div>` : ""}
+    ${(b.instructions || []).length ? `<div class="small" style="margin-top:8px"><b>Your instructions to EvolvWorks</b>${b.instructions.map((x) => `<div>${x.done ? "✅ done" : "🟠 open"} · ${esc(x.text)} <span class="faint">${ago(x.at)}</span></div>`).join("")}</div>` : ""}
   </div>`;
 }
 AFTER.inbox = () => {
@@ -1330,6 +1372,9 @@ const ACT = {
     await api("/api/delivery/settings", { method: "PUT", body: b }); toast("Saved. RMs see the new wording straight away."); render();
   }),
   resetrm: () => guard(async () => { if (!confirm("Reset the RM wording to the defaults?")) return; await api("/api/delivery/settings", { method: "PUT", body: { confirmations: {}, outreach_modes: {} } }); toast("Wording reset"); render(); }),
+  emailsent: (el) => guard(async () => { const note = prompt(`Record that you sent the email${el.dataset.to ? " to " + el.dataset.to : ""}. Optional note (e.g. "sent from Outlook, cc'd my team lead"):`, ""); if (note === null) return; await post(`/api/briefs/${el.dataset.id}/email-sent`, { to: el.dataset.to, note }); toast("Recorded: email sent"); render(); }),
+  rminstruct: (el) => guard(async () => { const text = prompt("Instruction to the EvolvWorks team (e.g. “Add the CFO as a contact”, “Draft a follow-up for after Diwali”):"); if (!text) return; await post(`/api/briefs/${el.dataset.id}/instruction`, { text }); toast("Instruction sent to the EvolvWorks team"); render(); }),
+  insdone: (el) => guard(async () => { await post(`/api/briefs/${el.dataset.id}/instruction/${el.dataset.i}/done`); toast("Marked done"); render(); }),
   genplan: () => startJob(post("/api/plan/generate"), "Generating plan"),
 };
 const ACT_CHANGE = {

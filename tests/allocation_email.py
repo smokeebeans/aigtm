@@ -53,3 +53,18 @@ call("GET", "/api/records/email_settings/x", expect=404)
 call("DELETE", "/api/email/settings")
 assert call("GET", "/api/delivery/members")["smtp"] is False
 print("ALLOCATION + EMAIL SETTINGS PASSED")
+
+# 4. RM actions + director overview
+b = [x for x in call("GET", "/api/records/brief?limit=300")["items"] if x.get("released_at")][0]
+call("POST", "/api/briefs/%s/email-sent" % b["id"], {"to": "Test Person", "note": "sent from Outlook"})
+call("POST", "/api/briefs/%s/instruction" % b["id"], {"text": ""}, expect=400)
+call("POST", "/api/briefs/%s/instruction" % b["id"], {"text": "Add the CFO as a contact"})
+d = call("GET", "/api/director")
+j = [x for x in d["journeys"] if x["id"] == b["id"]][0]
+assert j["rm_emails"][-1]["note"] == "sent from Outlook" and j["instructions"][-1]["text"] == "Add the CFO as a contact"
+assert d["kotak"]["emails_sent_by_rm"] >= 1 and d["evolvworks"]["instructions_open"] >= 1
+assert any(f["what"] == "RM instruction" and f["side"] == "rm" for f in d["feed"])
+n = len(j["instructions"]) - 1
+call("POST", "/api/briefs/%s/instruction/%d/done" % (b["id"], n))
+assert [x for x in call("GET", "/api/director")["journeys"] if x["id"] == b["id"]][0]["instructions"][n]["done"]
+print("DIRECTOR OVERVIEW PASSED")

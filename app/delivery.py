@@ -474,6 +474,150 @@ def resurface_parked(tenant):
     return n
 
 
+def rm_email_sent(tenant, user, brief_id, to_name="", note=""):
+    """The RM records that they sent the outreach email themselves (from their own mailbox)."""
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    if not b:
+        raise ValueError("Not found")
+    entry = {"at": time.time(), "by": user["email"], "to": (to_name or "")[:120], "note": (note or "")[:500]}
+    db.update(tid, brief_id, {"rm_emails": list(b.get("rm_emails") or []) + [entry],
+                              "history": _hist(b, "RM sent email", user["email"], ("to " + to_name if to_name else "") + ((": " + note) if note else ""))})
+    for c in (b.get("contacts") or [])[:1]:
+        lead = db.find_by_dedup(tid, "lead", c.get("contact_id") or "")
+        if lead:
+            E.log_activity(tenant, user, lead["id"], "email", "RM sent the outreach email%s" % ((": " + note) if note else ""))
+            db.update(tid, lead["id"], {"last_engagement_at": time.time(), "engagement": "RM emailed"})
+    db.audit(tid, user, "rm_email_sent", "brief", brief_id, {"to": to_name, "note": note})
+    return db.get(tid, brief_id)
+
+
+def rm_instruction(tenant, user, brief_id, text):
+    """An instruction from the RM to the EvolvWorks team (e.g. 'hold until after Q1', 'add the CFO')."""
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("Write the instruction")
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    if not b:
+        raise ValueError("Not found")
+    entry = {"at": time.time(), "by": user["email"], "text": text[:1000], "done": False}
+    db.update(tid, brief_id, {"instructions": list(b.get("instructions") or []) + [entry],
+                              "history": _hist(b, "RM instruction", user["email"], text[:300])})
+    db.audit(tid, user, "rm_instruction", "brief", brief_id, {"text": text[:300]})
+    return db.get(tid, brief_id)
+
+
+def instruction_done(tenant, user, brief_id, idx):
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    ins = list((b or {}).get("instructions") or [])
+    if not b or not (0 <= idx < len(ins)):
+        raise ValueError("Not found")
+    ins[idx] = dict(ins[idx], done=True, done_by=user["email"], done_at=time.time())
+    db.update(tid, brief_id, {"instructions": ins, "history": _hist(b, "instruction completed", user["email"], ins[idx]["text"][:200])})
+    db.audit(tid, user, "instruction_done", "brief", brief_id, {"text": ins[idx]["text"][:200]})
+    return db.get(tid, brief_id)
+
+
+EVOLV_ACTIONS = {
+    "verify_signal": "Verified a buying signal", "verify_contact": "Verified a decision maker", "brief_released": "Released intelligence to an RM",
+    "brief_approved": "Approved intelligence (QC)", "approve_message": "Approved an outreach message", "handover_approved": "Approved a handover card",
+    "handover_verified": "Verified a handover", "links_checked": "Checked source links", "brief_withheld": "Held intelligence back",
+    "allocation_session": "Ran an allocation meeting", "newsletter_sent": "Emailed intelligence to an RM", "newsletter_prepared": "Prepared the RM newsletter",
+    "newsletter_exported": "Prepared the RM email", "preview_shared": "Shared an email preview", "instruction_done": "Completed an RM instruction",
+    "edit": "Edited a record", "scan": "Ran a signal scan", "manual_signal": "Added a researched signal",
+}
+RM_ACTIONS = {"rm_actioned": "Accepted", "rm_parked": "Put on hold", "rm_rejected": "Rejected", "rm_email_sent": "Sent the outreach email",
+              "rm_instruction": "Gave an instruction"}
+
+
+def director_overview(tenant, country=None):
+    """One view for a director: EvolvWorks effort, what each RM received and did, and every opportunity's journey."""
+    tid = tenant["id"]
+    ids = E.account_ids_for(tid, country)
+    briefs = [b for b in db.find(tid, "brief", limit=5000) if E.in_market(b, ids)]
+    accounts = {a["id"]: a for a in db.find(tid, "account", limit=5000)}
+    members = db.query("SELECT u.id, u.email, u.name, m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=?", (tid,))
+    rm_emails = {m["email"] for m in members if m["role"] == "sales"} | {b.get("rm_email") for b in briefs if b.get("rm_email")}
+    sent = [b for b in briefs if b.get("released_at")]
+    resp = lambda b: b.get("response") or {}
+    signals = [x for x in db.find(tid, "signal", limit=5000) if E.in_market(x, ids)]
+    contacts = [x for x in db.find(tid, "contact", limit=5000) if E.in_market(x, ids)]
+    evolv = {
+        "signals_verified": sum(1 for x in signals if x.get("verified_by_human")),
+        "contacts_verified": sum(1 for x in contacts if x.get("verified")),
+        "briefs_prepared": len(briefs),
+        "links_checked": sum(1 for b in briefs if b.get("links_checked_at")),
+        "awaiting_review": sum(1 for b in briefs if b["status"] == "draft"),
+        "awaiting_allocation": sum(1 for b in briefs if b["status"] == "approved"),
+        "held_back": sum(1 for b in briefs if b["status"] == "withheld"),
+        "sent_to_rms": len(sent),
+        "outreach_requested": sum(1 for b in briefs if resp(b).get("outreach") == "evolvworks"),
+        "instructions_open": sum(1 for b in briefs for i in (b.get("instructions") or []) if not i.get("done")),
+        "instructions_done": sum(1 for b in briefs for i in (b.get("instructions") or []) if i.get("done")),
+    }
+    kotak = {
+        "received": len(sent), "opened": sum(1 for b in sent if b.get("opened_at")),
+        "accepted": sum(1 for b in sent if b["status"] == "actioned"), "on_hold": sum(1 for b in sent if b["status"] == "parked"),
+        "rejected": sum(1 for b in sent if b["status"] == "rejected"),
+        "waiting": sum(1 for b in sent if b["status"] in ("released", "delivered")),
+        "emails_sent_by_rm": sum(len(b.get("rm_emails") or []) for b in sent),
+        "doing_own_outreach": sum(1 for b in briefs if resp(b).get("outreach") == "self"),
+        "instructions_given": sum(len(b.get("instructions") or []) for b in briefs),
+    }
+    rms = {}
+    for b in sent:
+        r = rms.setdefault(b.get("rm_email") or "?", {"rm": b.get("rm_name") or b.get("rm_email"), "email": b.get("rm_email"), "received": 0, "opened": 0,
+                                                      "accepted": 0, "on_hold": 0, "rejected": 0, "waiting": 0, "emails_sent": 0, "instructions": 0,
+                                                      "outreach_evolvworks": 0, "outreach_self": 0, "last_activity": 0})
+        r["received"] += 1
+        r["opened"] += 1 if b.get("opened_at") else 0
+        r[{"actioned": "accepted", "parked": "on_hold", "rejected": "rejected"}.get(b["status"], "waiting")] += 1
+        r["emails_sent"] += len(b.get("rm_emails") or [])
+        r["instructions"] += len(b.get("instructions") or [])
+        if resp(b).get("outreach"):
+            r["outreach_" + resp(b)["outreach"]] += 1
+        r["last_activity"] = max([r["last_activity"], resp(b).get("at") or 0, b.get("opened_at") or 0]
+                                 + [e["at"] for e in (b.get("rm_emails") or [])] + [i["at"] for i in (b.get("instructions") or [])])
+    for r in rms.values():
+        r["response_rate"] = round(100.0 * (r["accepted"] + r["on_hold"] + r["rejected"]) / r["received"]) if r["received"] else 0
+    journeys = []
+    for b in sorted(briefs, key=lambda x: -((accounts.get(x.get("account_id")) or {}).get("score") or {}).get("total", 0)):
+        sc = (accounts.get(b.get("account_id")) or {}).get("score") or {}
+        r = resp(b)
+        steps = [
+            ("Found & verified", True, b.get("created_at")),
+            ("Links checked", bool(b.get("links_checked_at")), b.get("links_checked_at")),
+            ("Approved", b["status"] not in ("draft", "withheld"), b.get("approved_at") or b.get("released_at")),
+            ("Sent to RM", bool(b.get("released_at")), b.get("released_at")),
+            ("Opened", bool(b.get("opened_at")), b.get("opened_at")),
+            ("RM decision", bool(r), r.get("at")),
+            ("Action taken", bool(b.get("rm_emails") or b.get("outreach")), (b.get("rm_emails") or [{}])[-1].get("at") or (b.get("outreach") or {}).get("at")),
+        ]
+        journeys.append({"id": b["id"], "account_id": b.get("account_id"), "account_name": b.get("account_name"), "headline": b.get("headline"),
+                         "score": sc.get("total", b.get("score")), "tier": sc.get("tier", b.get("tier")), "status": b["status"],
+                         "rm": b.get("rm_name") or b.get("rm_email"), "reviewer": b.get("reviewer") or b.get("approved_by"),
+                         "steps": [{"label": l, "done": d, "at": a} for l, d, a in steps],
+                         "decision": ({"label": ACTIONS.get(r.get("action")), "detail": r.get("confirmation_label") or r.get("reason_label") or "",
+                                       "outreach": r.get("outreach_label"), "note": r.get("note"), "by": r.get("by"), "via": r.get("via"), "at": r.get("at")} if r else None),
+                         "rm_emails": b.get("rm_emails") or [], "instructions": b.get("instructions") or [],
+                         "withheld_note": b.get("withheld_note"), "allocated_via": b.get("allocated_via")})
+    # Activity feed: brief history (both sides) + EvolvWorks audit actions, newest first
+    feed = []
+    for b in briefs:
+        for h in b.get("history") or []:
+            side = "rm" if (h.get("by") in rm_emails or h["event"].startswith("RM") or h["event"] in ("accepted", "on hold", "rejected", "opened")) else "evolvworks"
+            feed.append({"at": h["at"], "side": side, "who": h.get("by"), "what": h["event"], "note": h.get("note", ""), "account": b.get("account_name"), "brief_id": b["id"]})
+    seen = {(round(f["at"]), f["what"]) for f in feed}
+    for a in db.query("SELECT user_email, action, kind, detail, at FROM audit WHERE tenant_id=? ORDER BY at DESC LIMIT 400", (tid,)):
+        if a["action"] in EVOLV_ACTIONS and a["action"] not in ("brief_released", "brief_approved") and (round(a["at"]), a["action"]) not in seen:
+            feed.append({"at": a["at"], "side": "evolvworks", "who": a["user_email"], "what": EVOLV_ACTIONS[a["action"]], "note": "", "account": "", "brief_id": None})
+    feed.sort(key=lambda f: -f["at"])
+    return {"evolvworks": evolv, "kotak": kotak, "rms": sorted(rms.values(), key=lambda r: -r["received"]), "journeys": journeys, "feed": feed[:150],
+            "client": (tenant["config"].get("company") or {}).get("name") or tenant["name"]}
+
+
 # ------------------------------------------------------------------ email newsletter
 
 EMAIL_PRESETS = {

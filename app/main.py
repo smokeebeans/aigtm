@@ -901,6 +901,50 @@ def get_allocation(request: Request, country: str = None):
             "settings": D.settings(c.tenant), "next_meeting": D.next_meeting(c.tenant)}
 
 
+@app.get("/api/director")
+def director(request: Request, country: str = None):
+    c = ctx(request)
+    if c.role == "sales":
+        raise HTTPException(403, "The director overview is for management")
+    return D.director_overview(c.tenant, country)
+
+
+def _rm_brief(c, bid):
+    b = db.get(c.tid, bid, "brief")
+    if not b:
+        raise HTTPException(404, "Not found")
+    if b.get("rm_user_id") != c.user["id"] and not c.can("approve"):
+        raise HTTPException(403, "Only the assigned RM (or a reviewer) can do this")
+    return b
+
+
+@app.post("/api/briefs/{bid}/email-sent")
+def brief_email_sent(request: Request, bid: str, p: dict = Body(default={})):
+    c = ctx(request)
+    _rm_brief(c, bid)
+    return D.rm_email_sent(c.tenant, c.user, bid, p.get("to", ""), p.get("note", ""))
+
+
+@app.post("/api/briefs/{bid}/instruction")
+def brief_instruction(request: Request, bid: str, p: dict = Body(...)):
+    c = ctx(request)
+    _rm_brief(c, bid)
+    try:
+        return D.rm_instruction(c.tenant, c.user, bid, p.get("text"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/briefs/{bid}/instruction/{idx}/done")
+def brief_instruction_done(request: Request, bid: str, idx: int):
+    c = ctx(request)
+    c.need("approve")
+    try:
+        return D.instruction_done(c.tenant, c.user, bid, idx)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/briefs/{bid}/approve")
 def approve_brief(request: Request, bid: str, p: dict = Body(default={})):
     c = ctx(request)
