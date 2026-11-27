@@ -410,6 +410,10 @@ def start_outreach(tenant, brief, resp, actor):
                                               "status": "requested" if resp["outreach"] == "evolvworks" else "rm_handling", "at": resp["at"]}})
 
 
+# B2B email rules (UK PECR, Singapore Spam Control Act, US CAN-SPAM): every outreach email offers a simple opt-out.
+OPT_OUT = "\n\nIf you would rather not hear from us, just reply \"no thanks\" and we will not contact you again."
+
+
 def email_template(tenant, brief):
     """A ready-to-use first email for the RM: from the approved outreach sequence if one exists, otherwise composed from the brief."""
     c = _primary_contact(brief) or {}
@@ -419,7 +423,7 @@ def email_template(tenant, brief):
             for st in q["steps"]:
                 if st["channel"] == "email" and st.get("body"):
                     return {"to_name": c.get("name"), "to_title": c.get("title"), "linkedin": c.get("profile_url"), "email": c.get("email"),
-                            "subject": st.get("subject") or brief["headline"][:80], "body": st["body"], "from_sequence": q["id"]}
+                            "subject": st.get("subject") or brief["headline"][:80], "body": st["body"] + OPT_OUT, "from_sequence": q["id"]}
     first = (c.get("name") or "there").split()[0] if c.get("name") else "there"
     src = (brief.get("sources") or [{}])[0]
     when = time.strftime("%d %b %Y", time.gmtime(src["date"])) if src.get("date") else ""
@@ -431,7 +435,7 @@ def email_template(tenant, brief):
     topic = topic if len(topic) <= 70 else topic[:67].rsplit(" ", 1)[0] + "…"
     subject = "%s: %s" % (brief.get("account_name"), topic) if topic else "%s and India %s" % (brief.get("account_name"), (brief.get("offer") or "custody").lower())
     return {"to_name": c.get("name"), "to_title": c.get("title"), "linkedin": c.get("profile_url"), "email": c.get("email"),
-            "subject": subject, "body": body, "from_sequence": None}
+            "subject": subject, "body": body + OPT_OUT, "from_sequence": None}
 
 
 def check_links(tenant, brief_id, user):
@@ -852,7 +856,8 @@ def render_newsletter(tenant, rm, briefs, base_url, style="rich", live_buttons=T
                   % (F, muted, _e(client), _date_now(), F, ink, _e(greeting), F, muted, intro))
         wrap = '<div style="background:#ffffff;padding:24px 16px"><div style="max-width:640px;margin:0 auto">%s%s%s</div></div>'
     footer = ('<div style="%sfont-size:12px;line-height:1.5;color:#8e89a3;padding:14px 4px">Your responses are recorded in the %s workspace and shown to management in the intelligence tracker. '
-              'Confidential: prepared for %s only. Reply to this email if anything looks wrong.</div>%s' % (F, _e(tenant["name"]), _e(client), pixel))
+              'Confidential: prepared for %s only. Reply to this email if anything looks wrong. '
+              '<a href="%s/legal/privacy" style="color:#8e89a3">Privacy</a></div>%s' % (F, _e(tenant["name"]), _e(client), _e(base_url), pixel))
     if view_url:  # tracked link: works even when the email client blocks images (open pixel)
         header = ('<div style="%sfont-size:12px;color:%s;text-align:right;padding:0 4px 8px">Trouble reading this? <a href="%s" style="color:%s">View it in your browser</a></div>'
                   % (F, muted, _e(view_url), accent)) + header

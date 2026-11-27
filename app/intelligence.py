@@ -449,6 +449,9 @@ def find_leaders_on_site(tenant, acc, home, progress=None):
             name, title = (p.get("name") or "").strip(), (p.get("title") or "").strip()
             if not name or not _in_text(name, page["text"]):
                 continue  # drop anything the page does not contain
+            from . import compliance
+            if compliance.is_suppressed(tenant["id"], name, acc.get("name", "")):
+                continue  # opted out / erased: never re-add
             data = {"name": name, "title": title, "department": "", "seniority": "", "role": role_for_title(title),
                     "profile_url": "", "email": "", "phone": "", "source_url": url, "source_type": "company_website",
                     "verified": False, "verification_note": "Name and title found on the company's own website; confirm current role before outreach.",

@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from fastapi.responses import HTMLResponse
 
-from . import ai, auth, config as C, db, delivery as D, engagement as E, intelligence as I, jobs, seed, sources
+from . import ai, auth, compliance as CP, config as C, db, delivery as D, engagement as E, intelligence as I, jobs, seed, sources
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 app = FastAPI(title="AIGTM", docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -40,9 +40,24 @@ OPP_STATUSES = set(I.OPP_STATUSES)
 @app.on_event("startup")
 def startup():
     db.init()
+    CP.init()
     jobs.mark_stale()
     seed.ensure_seed()
     jobs.start_scheduler(run_scheduled)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    h = resp.headers
+    h.setdefault("X-Content-Type-Options", "nosniff")
+    h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if not request.url.path.startswith(("/p/", "/v/", "/api/newsletters/", "/api/dispatches/")):
+        h.setdefault("X-Frame-Options", "DENY")  # email previews may be shown inside the app
+    if auth.secure_cookies():
+        h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return resp
 
 
 @app.exception_handler(ValueError)
@@ -83,11 +98,16 @@ def register(request: Request, p: dict = Body(...)):
     if os.environ.get("AIGTM_ALLOW_SIGNUP", "1") != "1":
         raise HTTPException(403, "Sign-up is closed. Ask a workspace owner to add you.")
     email, pw = (p.get("email") or "").strip().lower(), p.get("password") or ""
-    if not re.match(r"[^@\s]+@[^@\s]+\.[^@\s]+$", email) or len(pw) < 8:
-        raise HTTPException(400, "Use a valid email and a password of at least 8 characters")
+    if not re.match(r"[^@\s]+@[^@\s]+\.[^@\s]+$", email):
+        raise HTTPException(400, "Use a valid email")
+    if CP.password_problem(pw):
+        raise HTTPException(400, "Password: " + CP.password_problem(pw))
+    if not p.get("accept_terms"):
+        raise HTTPException(400, "Please accept the Terms and the Privacy Policy")
     if db.one("SELECT id FROM users WHERE email=?", (email,)):
         raise HTTPException(409, "That email already has an account")
     uid = auth.create_user(email, p.get("name") or email.split("@")[0], pw)
+    CP.accept({"id": uid, "email": email}, CP.CONSENT_DOCS)
     tid = None
     if p.get("workspace_name"):
         tid = new_workspace(p["workspace_name"], uid, p.get("website", ""))
@@ -97,11 +117,17 @@ def register(request: Request, p: dict = Body(...)):
 
 
 @app.post("/api/auth/login")
-def login(p: dict = Body(...)):
-    u = db.one("SELECT * FROM users WHERE email=?", ((p.get("email") or "").strip().lower(),))
+def login(request: Request, p: dict = Body(...)):
+    email = (p.get("email") or "").strip().lower()
+    key = email + "|" + (request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else ""))
+    if CP.login_blocked(key):
+        raise HTTPException(429, "Too many failed attempts. Wait 15 minutes and try again.")
+    u = db.one("SELECT * FROM users WHERE email=?", (email,))
     if not u or not auth.check_pw(p.get("password") or "", u["pw_hash"]):
+        CP.login_failed(key)
         time.sleep(0.5)
         raise HTTPException(401, "Wrong email or password")
+    CP.login_ok(key)
     resp = JSONResponse({"ok": True})
     set_cookie(resp, auth.start_session(u["id"]))
     return resp
@@ -120,7 +146,8 @@ def logout(request: Request):
 @app.get("/api/me")
 def me(request: Request):
     c = ctx(request, need_tenant=False)
-    out = {"user": c.user, "workspaces": auth.memberships(c.user["id"]), "ai": ai.providers_available(), "tenant": None}
+    out = {"user": c.user, "workspaces": auth.memberships(c.user["id"]), "ai": ai.providers_available(), "tenant": None,
+           "consents_needed": CP.consents_needed(c.user["id"]), "policy_version": CP.VERSION}
     if c.tenant:
         out["tenant"] = {"id": c.tid, "name": c.tenant["name"], "is_sample": c.tenant["is_sample"], "role": c.role,
                          "perms": sorted(auth.ROLE_PERMS[c.role])}
@@ -200,9 +227,10 @@ def update_me(request: Request, p: dict = Body(...)):
         raise HTTPException(409, "That email is already used")
     db.execute("UPDATE users SET email=?, name=? WHERE id=?", (email, (p.get("name") or u["name"]).strip(), u["id"]))
     if p.get("new_password"):
-        if len(p["new_password"]) < 8:
-            raise HTTPException(400, "New password must be at least 8 characters")
+        if CP.password_problem(p["new_password"]):
+            raise HTTPException(400, "New password: " + CP.password_problem(p["new_password"]))
         db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["new_password"]), u["id"]))
+        db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (u["id"], c.token))  # sign out other devices
     return {"ok": True}
 
 
@@ -533,6 +561,8 @@ def add_contact(request: Request, p: dict = Body(...)):
         raise HTTPException(400, "Every contact needs a source link (company page, licensed database record, or public professional profile)")
     if re.search(r"(instagram|facebook|tiktok)\.com", p["source_url"]):
         raise HTTPException(400, "Personal social media accounts are not an allowed source (governance rule)")
+    if CP.is_suppressed(c.tid, p["name"].strip(), acc.get("name", ""), p.get("profile_url") or ""):
+        raise HTTPException(409, "This person has opted out or asked to be erased; they cannot be added again (suppression list)")
     data = {k: (p.get(k) or "") for k in ("name", "title", "department", "seniority", "profile_url", "email", "phone", "source_url", "region", "lawful_basis", "verification_note")}
     data.update(role=p.get("role") or I.role_for_title(p.get("title")), source_type=p.get("source_type") or "manual",
                 verified=False, opportunity_id=p.get("opportunity_id"), added_by=c.user["email"])
@@ -785,6 +815,27 @@ def rename_member(request: Request, uid: str, p: dict = Body(...)):
                 n += 1
     db.audit(c.tid, c.user, "member_renamed", None, uid, {"name": name, "records": n})
     return {"ok": True, "records_updated": n}
+
+
+@app.post("/api/members/{uid}/password")
+def set_member_password(request: Request, uid: str, p: dict = Body(...)):
+    """An owner/admin sets a sign-in password for a member (e.g. an email-only RM). The admin types it and shares it privately."""
+    c = ctx(request)
+    c.need("members")
+    if uid == c.user["id"]:
+        raise HTTPException(400, "Change your own password in Profile")
+    tenants = [m["tenant_id"] for m in db.query("SELECT tenant_id FROM memberships WHERE user_id=?", (uid,))]
+    if c.tid not in tenants:
+        raise HTTPException(404, "Not a member of this workspace")
+    mine = {m["tenant_id"] for m in db.query("SELECT tenant_id FROM memberships WHERE user_id=? AND role IN ('owner','admin')", (c.user["id"],))}
+    if any(t not in mine for t in tenants):
+        raise HTTPException(403, "This person also belongs to a workspace you don't administer; they must reset their own password")
+    if CP.password_problem(p.get("password")):
+        raise HTTPException(400, "Password: " + CP.password_problem(p.get("password")))
+    db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["password"]), uid))
+    db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+    db.audit(c.tid, c.user, "member_password_set", None, uid, {})
+    return {"ok": True}
 
 
 @app.delete("/api/members/{uid}")
@@ -1294,6 +1345,116 @@ def newsletter_live(request: Request, style: str = "rich", country: str = None, 
     return HTMLResponse(html)
 
 
+# ------------------------------------------------------------------ legal pages, consent, data rights
+
+@app.get("/legal/{slug}")
+def legal(slug: str):
+    page = CP.legal_page(slug)
+    if not page:
+        raise HTTPException(404, "Not found")
+    return HTMLResponse(page)
+
+
+@app.get("/api/legal")
+def legal_index():
+    return {"version": CP.VERSION, "docs": CP.DOCS, "consent_docs": CP.CONSENT_DOCS}
+
+
+@app.post("/api/consent")
+def post_consent(request: Request, p: dict = Body(...)):
+    c = ctx(request, need_tenant=False)
+    return {"needed": CP.accept(c.user, p.get("docs") or [], c.tid)}
+
+
+@app.get("/api/me/export")
+def my_export(request: Request):
+    c = ctx(request, need_tenant=False)
+    db.audit(c.tid, c.user, "self_export")
+    return JSONResponse(CP.export_user(c.user), headers={"Content-Disposition": "attachment; filename=my-aigtm-data.json"})
+
+
+@app.post("/api/me/delete-request")
+def my_delete_request(request: Request, p: dict = Body(default={})):
+    c = ctx(request)
+    return CP.request_account_deletion(c.user, c.tid, p.get("note", ""))
+
+
+@app.get("/api/privacy")
+def privacy_overview(request: Request):
+    c = ctx(request)
+    c.need("configure")
+    dsrs = db.find(c.tid, "dsr", limit=500)
+    now = time.time()
+    for d in dsrs:
+        d["overdue"] = d["status"] == "open" and d.get("due_at", now) < now
+        d["days_left"] = round((d.get("due_at", now) - now) / 86400)
+    return {"dsrs": dsrs, "suppressions": db.find(c.tid, "suppression", limit=500), "retention": CP.retention_settings(c.tenant),
+            "backups": CP.backup_status(), "types": CP.DSR_TYPES, "deadlines": CP.DSR_DEADLINE_DAYS, "policy_version": CP.VERSION,
+            "acceptance": db.query("SELECT u.email, u.name, MAX(c.at) AS at FROM memberships m JOIN users u ON u.id=m.user_id "
+                                   "LEFT JOIN consents c ON c.user_id=u.id AND c.version=? WHERE m.tenant_id=? GROUP BY u.email, u.name", (CP.VERSION, c.tid))}
+
+
+@app.get("/api/privacy/search")
+def privacy_search(request: Request, q: str = ""):
+    c = ctx(request)
+    c.need("configure")
+    return {"results": CP.search_subject(c.tid, q)}
+
+
+@app.get("/api/privacy/contact/{cid}/export")
+def privacy_export(request: Request, cid: str):
+    c = ctx(request)
+    c.need("configure")
+    db.audit(c.tid, c.user, "dsr_export", "contact", cid)
+    return JSONResponse(CP.export_contact(c.tid, cid), headers={"Content-Disposition": "attachment; filename=data-subject-%s.json" % cid})
+
+
+@app.post("/api/privacy/contact/{cid}/suppress")
+def privacy_suppress(request: Request, cid: str, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("configure")
+    return CP.suppress_contact(c.tid, c.user, cid, p.get("reason") or "objection")
+
+
+@app.post("/api/privacy/contact/{cid}/erase")
+def privacy_erase(request: Request, cid: str, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("configure")
+    if p.get("confirm") != "ERASE":
+        raise HTTPException(400, "Type ERASE to confirm permanent erasure")
+    return CP.erase_contact(c.tid, c.user, cid, p.get("reason") or "erasure request")
+
+
+@app.post("/api/privacy/dsr")
+def privacy_dsr(request: Request, p: dict = Body(...)):
+    c = ctx(request)
+    c.need("configure")
+    return CP.log_dsr(c.tid, c.user, p)
+
+
+@app.post("/api/privacy/dsr/{did}/close")
+def privacy_dsr_close(request: Request, did: str, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("configure")
+    return CP.close_dsr(c.tid, c.user, did, p.get("outcome"))
+
+
+@app.post("/api/privacy/retention/run")
+def privacy_retention(request: Request):
+    c = ctx(request)
+    c.need("configure")
+    return CP.run_retention(c.tenant, c.user)
+
+
+@app.post("/api/privacy/backup")
+def privacy_backup(request: Request):
+    c = ctx(request)
+    c.need("configure")
+    path = CP.backup()
+    db.audit(c.tid, c.user, "backup_run", None, None, {"file": os.path.basename(path) if path else None})
+    return CP.backup_status()
+
+
 # Public, token-based response pages used from the RM's email (no sign-in needed).
 # The button opens a confirmation page; the response is recorded only on submit, so
 # corporate email link-scanners cannot fake a response by "clicking" the link.
@@ -1309,7 +1470,8 @@ def _page(title, body):
         '<div style="max-width:560px;margin:0 auto;padding:28px 16px">'
         '<div style="height:4px;border-radius:4px;background:linear-gradient(100deg,#a63bd8,#7b3fe0,#4b3fe6,#1b22cc)"></div>'
         '<img src="/static/evolvworks-logo.png" alt="EvolvWorks" width="170" style="display:block;margin:18px 0">'
-        '<div style="background:#fff;border:1px solid #e6e2f0;border-radius:12px;padding:20px">%s</div></div></body></html>' % (D._e(title), body))
+        '<div style="background:#fff;border:1px solid #e6e2f0;border-radius:12px;padding:20px">%s</div>'
+        '<p style="font-size:12px;color:#8e89a3;margin-top:12px"><a href="/legal/privacy" style="color:#8e89a3">Privacy</a> · <a href="/legal/terms" style="color:#8e89a3">Terms</a> · <a href="/legal/cookies" style="color:#8e89a3">Cookies</a></p></div></body></html>' % (D._e(title), body))
 
 
 @app.get("/r/{token}/o.gif")
@@ -1372,8 +1534,21 @@ async def respond_submit(token: str, request: Request):
 
 # ------------------------------------------------------------------ scheduler
 
+_DAILY = {"day": None}
+
+
 def run_scheduled():
     now = time.time()
+    today = time.strftime("%Y-%m-%d")
+    if _DAILY["day"] != today:  # once a day: backup, session clean-up, retention
+        _DAILY["day"] = today
+        try:
+            CP.backup()
+            CP.purge_sessions()
+            for t in db.query("SELECT id FROM tenants"):
+                CP.run_retention(db.get_tenant(t["id"]))
+        except Exception as e:  # never stop the scheduler
+            print("[aigtm] daily maintenance failed:", e)
     for t in db.query("SELECT id FROM tenants"):
         tenant = db.get_tenant(t["id"])
         D.resurface_parked(tenant)  # parked intelligence returns to the RM on its date

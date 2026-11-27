@@ -5,3 +5,4 @@ __pycache__/
 .env
 demo-credentials.txt
 server.log
+backups/

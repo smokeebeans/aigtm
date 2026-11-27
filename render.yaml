@@ -19,8 +19,8 @@ services:
         value: /var/data/aigtm.db
       - key: AIGTM_SECURE_COOKIES
         value: "1"
-      - key: AIGTM_ALLOW_SIGNUP       # set to 0 once your team has accounts
-        value: "1"
+      - key: AIGTM_ALLOW_SIGNUP       # closed: people are added by a workspace owner/admin (Governance → Users)
+        value: "0"
       - key: AIGTM_BASE_URL           # used for the Accept / Hold / Reject links in RM emails
         value: https://aigtm.onrender.com
       # RM email newsletter via SendGrid SMTP

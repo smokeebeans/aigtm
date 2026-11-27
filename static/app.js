@@ -4,15 +4,33 @@
 const S = { me: null, page: "dashboard", arg: null, draft: null, meta: null, jobs: {}, filters: {}, cache: {}, country: null, countries: [] };
 const root = document.getElementById("root");
 
-// Theme: "system" follows the OS; "light" / "dark" are remembered per browser.
-function getTheme() { try { return localStorage.getItem("aigtm_theme") || "system"; } catch (e) { return "system"; } }
+// Cookie / storage consent: only the session cookie and this choice are essential. Display preferences are stored only if allowed.
+function cookieChoice() { try { return localStorage.getItem("aigtm_cookie_choice"); } catch (e) { return null; } }
+const prefsAllowed = () => cookieChoice() === "all";
+function setPref(k, v) { if (!prefsAllowed()) return; try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } }
+function setCookieChoice(v) {
+  try { localStorage.setItem("aigtm_cookie_choice", v); if (v !== "all") Object.keys(localStorage).filter((k) => k === "aigtm_theme" || k.startsWith("aigtm_country_")).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* ignore */ }
+  const b = document.getElementById("cookiebar"); if (b) b.remove();
+}
+function cookieBanner() {
+  if (cookieChoice() || document.getElementById("cookiebar")) return;
+  const d = document.createElement("div"); d.id = "cookiebar";
+  d.style.cssText = "position:fixed;left:12px;right:12px;bottom:12px;z-index:60;max-width:720px;margin:0 auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px 14px;box-shadow:0 8px 30px rgba(0,0,0,.18);font-size:13px";
+  d.innerHTML = `<b>Cookies and storage</b><div class="muted" style="margin:4px 0 8px">We use one essential sign-in cookie. With your permission we also remember display preferences (theme and selected market) in your browser. No advertising or analytics. <a href="/legal/cookies" target="_blank" rel="noopener">Cookie Policy</a></div>
+    <div class="row"><button class="btn sm primary" data-act="cookieall">Allow preferences</button><button class="btn sm" data-act="cookieess">Essential only</button></div>`;
+  document.body.appendChild(d);
+}
+const legalLinks = () => `<a href="/legal/privacy" target="_blank" rel="noopener">Privacy</a> · <a href="/legal/terms" target="_blank" rel="noopener">Terms</a> · <a href="/legal/cookies" target="_blank" rel="noopener">Cookies</a> · <a href="#" data-act="cookieprefs">Cookie preferences</a>`;
+
+// Theme: "system" follows the OS; "light" / "dark" are remembered per browser (only if preferences are allowed).
+function getTheme() { if (S && S.themeNow) return S.themeNow; try { return localStorage.getItem("aigtm_theme") || "system"; } catch (e) { return "system"; } }
 function isDark() { const t = getTheme(); return t === "dark" || (t === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches); }
 function applyTheme(t) {
   if (t === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
 }
 function toggleTheme() {
   const next = isDark() ? "light" : "dark";
-  try { localStorage.setItem("aigtm_theme", next); } catch (e) { /* storage blocked: still switch for this visit */ }
+  S.themeNow = next; setPref("aigtm_theme", next);
   applyTheme(next);
   document.querySelectorAll("[data-act='theme']").forEach((b) => { b.textContent = themeIcon(); b.title = themeTitle(); });
 }
@@ -140,6 +158,18 @@ function route() {
 async function boot() {
   try { S.me = await api("/api/me"); } catch (e) { S.me = null; }
   route();
+  cookieBanner();
+  consentGate();
+}
+// Terms & Privacy acceptance: required once per policy version, recorded with a timestamp.
+function consentGate() {
+  if (!S.me || !(S.me.consents_needed || []).length || document.getElementById("consentm")) return;
+  modal(`<div id="consentm"><h2>Before you continue</h2><p class="small muted">Please read and accept our policies (version ${esc(S.me.policy_version || "")}). Your acceptance is recorded.</p>
+    <form id="mcf" class="stack">
+      <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" required> I accept the <a href="/legal/terms" target="_blank" rel="noopener">Terms &amp; Conditions</a></label>
+      <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" required> I have read the <a href="/legal/privacy" target="_blank" rel="noopener">Privacy Policy</a></label>
+      <div class="row"><button class="btn primary">Accept and continue</button><button type="button" class="btn" data-act="logout">Sign out</button></div></form></div>`,
+    (m) => { m.querySelector("#mcf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/consent", { docs: S.me.consents_needed }); S.me = await api("/api/me"); closeModal(); toast("Thank you"); }); }; });
 }
 
 async function loadCountries() {
@@ -179,7 +209,8 @@ function renderSide() {
     NAV.map(([g, items]) => `<div class="nav-group">${g}</div><nav class="nav">` + items.map(([k, label, n]) =>
       `<a href="#/${k}" class="${S.page === k || (k === "accounts" && S.page === "account") ? "on" : ""}"><span class="num">${n}</span>${label}</a>`).join("") + "</nav>").join("") +
     `<div class="nav-group">Account</div><div class="small muted" style="padding:0 8px"><b style="color:var(--text)">${esc(S.me.user.name || "")}</b><br>${esc(S.me.user.email)}<br>Role: <b>${esc(S.me.tenant.role)}</b> · <a href="#" data-act="profile">Edit profile</a></div>
-     <div style="padding:8px"><button class="btn sm" data-act="logout">Sign out</button></div>`;
+     <div style="padding:8px"><button class="btn sm" data-act="logout">Sign out</button></div>
+     <div class="small faint" style="padding:0 8px 12px;line-height:1.7">${legalLinks()}</div>`;
 }
 
 function renderTop() {
@@ -202,7 +233,7 @@ function renderTop() {
     <button class="btn sm" data-act="theme" title="${themeTitle()}" aria-label="Toggle dark mode">${themeIcon()}</button>
     ${can("write") ? `<button class="btn primary" data-act="scan" ${jobs.some((j) => j.label === "Live scan") ? "disabled" : ""}>Scan now</button>` : ""}`;
   top.querySelector("#ws").onchange = (e) => switchWs(e.target.value);
-  top.querySelector("#mkt").onchange = (e) => { S.country = e.target.value || ""; try { localStorage.setItem("aigtm_country_" + S.me.tenant.id, S.country); } catch (err) { /* ignore */ } S.filters = {}; render(); };
+  top.querySelector("#mkt").onchange = (e) => { S.country = e.target.value || ""; setPref("aigtm_country_" + S.me.tenant.id, S.country); S.filters = {}; render(); };
 }
 
 async function switchWs(id) {
@@ -228,17 +259,20 @@ function renderAuth(mode) {
     <form id="authf" class="stack" style="margin-top:14px">
       ${mode === "register" ? `<div><label>Your name</label><input name="name" required></div><div><label>Company / workspace name</label><input name="workspace_name" required></div>` : ""}
       <div><label>Email</label><input name="email" type="email" autocomplete="username" required></div>
-      <div><label>Password</label><input name="password" type="password" autocomplete="${mode === "login" ? "current-password" : "new-password"}" minlength="8" required></div>
+      <div><label>Password</label><input name="password" type="password" autocomplete="${mode === "login" ? "current-password" : "new-password"}" minlength="${mode === "login" ? 1 : 10}" required>${mode === "register" ? '<div class="hint">At least 10 characters, with upper and lower case and a number.</div>' : ""}</div>
+      ${mode === "register" ? `<label class="row small" style="font-weight:500"><input type="checkbox" name="accept_terms" value="1" style="width:auto" required> I accept the <a href="/legal/terms" target="_blank" rel="noopener">Terms</a> and have read the <a href="/legal/privacy" target="_blank" rel="noopener">Privacy Policy</a></label>` : ""}
       <button class="btn primary" style="width:100%;justify-content:center">${mode === "login" ? "Sign in" : "Create account"}</button>
     </form>
     <p class="small muted" style="margin-top:12px">${mode === "login" ? `New here? <a href="#" id="sw">Create an account</a>` : `Have an account? <a href="#" id="sw">Sign in</a>`}</p>
+    <p class="small faint" style="margin-top:8px">${legalLinks()}</p>
   </div></div>`;
   document.getElementById("sw").onclick = (e) => { e.preventDefault(); renderAuth(mode === "login" ? "register" : "login"); };
   document.getElementById("authf").onsubmit = (e) => {
     e.preventDefault();
     const b = Object.fromEntries(new FormData(e.target));
     guard(async () => {
-      await post("/api/auth/" + (mode === "login" ? "login" : "register"), b); S.me = await api("/api/me");
+      if (mode === "register") b.accept_terms = !!b.accept_terms;
+      await post("/api/auth/" + (mode === "login" ? "login" : "register"), b); S.me = await api("/api/me"); setTimeout(consentGate, 300);
       const target = mode === "login" ? "#/dashboard" : "#/setup";
       if (location.hash === target) route(); else location.hash = target;  // hashchange calls route()
     });
@@ -1010,10 +1044,10 @@ PAGES.governance = async () => {
   const gov = S.draft.governance, integ = S.draft.integrations || (S.draft.integrations = { webhooks: [], tech_stack: [] });
   if (!integ.webhooks) integ.webhooks = [];
   if (!integ.tech_stack || !integ.tech_stack.length) integ.tech_stack = defaultStack();
-  const tabs = [["members", "Users & roles"], ["ai", "AI, usage & sources"], ["compliance", "Approval & compliance"], ["integrations", "Integrations & tech stack"], ["quality", "Data quality"], ["email", "Email sending"], ["rmoptions", "RM options & allocation"], ["audit", "Audit log"], ["security", "Security & confidentiality"]];
+  const tabs = [["members", "Users & roles"], ["ai", "AI, usage & sources"], ["compliance", "Approval & compliance"], ["integrations", "Integrations & tech stack"], ["quality", "Data quality"], ["email", "Email sending"], ["rmoptions", "RM options & allocation"], ["privacy", "Privacy & data rights"], ["audit", "Audit log"], ["security", "Security & confidentiality"]];
   let body = "";
   if (tab === "members") {
-    body = `<div class="card"><h2>Members of this workspace</h2><table><tr><th>User</th><th>Role</th><th></th></tr>${g.members.map((m) => `<tr><td><b>${esc(m.name)}</b><div class="small muted">${esc(m.email)}</div></td><td>${P("acc", m.role)}</td><td>${can("members") ? `<button class="btn sm" data-act="renamemember" data-id="${m.id}" data-n="${esc(m.name)}">Rename</button>` : ""}${can("members") && m.id !== S.me.user.id ? `<button class="btn sm bad" data-act="rmmember" data-id="${m.id}">Remove</button>` : ""}</td></tr>`).join("")}</table>
+    body = `<div class="card"><h2>Members of this workspace</h2><table><tr><th>User</th><th>Role</th><th></th></tr>${g.members.map((m) => `<tr><td><b>${esc(m.name)}</b><div class="small muted">${esc(m.email)}</div></td><td>${P("acc", m.role)}</td><td>${can("members") ? `<button class="btn sm" data-act="renamemember" data-id="${m.id}" data-n="${esc(m.name)}">Rename</button>` : ""}${can("members") && m.id !== S.me.user.id ? `<button class="btn sm" data-act="setpw" data-id="${m.id}" data-n="${esc(m.name || m.email)}">Set password</button>` : ""}${can("members") && m.id !== S.me.user.id ? `<button class="btn sm bad" data-act="rmmember" data-id="${m.id}">Remove</button>` : ""}</td></tr>`).join("")}</table>
       ${can("members") ? `<button class="btn" data-act="addmember" style="margin-top:10px">+ Add user</button>` : ""}</div>
       <div class="card"><h2>Role permissions</h2><table>${Object.entries(g.roles).map(([r, ps]) => `<tr><td><b>${r}</b></td><td class="small">${ps.join(", ")}</td></tr>`).join("")}</table>
       <p class="small muted">Workspaces are fully isolated: every query is scoped to the active client, and a user only sees workspaces they belong to.</p></div>`;
@@ -1090,6 +1124,30 @@ PAGES.governance = async () => {
         <div class="field"><label>Weekly meeting day</label><select id="ro_day" ${can("configure") ? "" : "disabled"}>${d.weekdays.map((w) => `<option ${st.allocation_day === w ? "selected" : ""}>${w}</option>`).join("")}</select></div>
         <div class="field"><label>RM email design</label><select id="ro_style" ${can("configure") ? "" : "disabled"}><option value="rich" ${st.email_style === "rich" ? "selected" : ""}>Rich</option><option value="simple" ${st.email_style === "simple" ? "selected" : ""}>Simple</option></select></div></div>
         ${can("configure") ? `<button class="btn primary" data-act="saverm">Save</button> <button class="btn" data-act="resetrm">Reset wording to defaults</button>` : ""}</div>`;
+  } else if (tab === "privacy") {
+    const pv = await api("/api/privacy");
+    const fmt = (t) => t ? new Date(t * 1000).toLocaleDateString() : "—";
+    const open = pv.dsrs.filter((d) => d.status === "open");
+    body = `<div class="banner info">Policies (version ${esc(pv.policy_version)}): ${Object.entries({ privacy: "Privacy", terms: "Terms", cookies: "Cookies", dpa: "DPA", retention: "Retention", breach: "Breach response", subprocessors: "Sub-processors", transfers: "Transfers" }).map(([k, l]) => `<a href="/legal/${k}" target="_blank" rel="noopener">${l}</a>`).join(" · ")}. Drafts pending legal review.</div>
+      <div class="card"><div class="row between"><h2 style="margin:0">Data subject requests ${open.length ? P(open.some((d) => d.overdue) ? "bad" : "warn", open.length + " open") : P("ok", "none open")}</h2>${can("configure") ? `<button class="btn sm primary" data-act="newdsr">+ Log a request</button>` : ""}</div>
+        <p class="small muted">Deadlines: UK one month · Singapore 30 days · California 45 days. Record every request, including ones received by email.</p>
+        ${pv.dsrs.length ? `<table><tr><th>From</th><th>Type</th><th>Jurisdiction</th><th>Received</th><th>Due</th><th>Status</th><th></th></tr>${pv.dsrs.map((d) => `<tr><td><b>${esc(d.subject)}</b><div class="small faint">${esc(d.subject_kind === "platform_user" ? "platform user" : "business contact")}${d.note ? " · " + esc(d.note) : ""}</div></td>
+          <td class="small">${esc(pv.types[d.type] || d.type)}</td><td class="small">${esc(d.jurisdiction)}</td><td class="small">${fmt(d.received_at)}</td>
+          <td class="small">${fmt(d.due_at)}${d.status === "open" ? `<div style="color:var(--${d.overdue ? "bad" : d.days_left < 7 ? "warn" : "muted"})">${d.overdue ? "OVERDUE" : d.days_left + " days left"}</div>` : ""}</td>
+          <td>${d.status === "open" ? P("warn", "Open") : P("ok", "Closed")}${d.outcome ? `<div class="small faint">${esc(d.outcome)}</div>` : ""}</td>
+          <td>${d.status === "open" && can("configure") ? `<button class="btn sm" data-act="closedsr" data-id="${d.id}">Close</button>` : ""}</td></tr>`).join("")}</table>` : '<p class="muted small">No requests yet.</p>'}</div>
+      <div class="card"><h2>Find a person's data</h2><p class="small muted">Search business contacts by name, email or LinkedIn URL, then export (access request), stop contact (objection) or erase. Erased and opted-out people go on the suppression list so they are never re-added.</p>
+        <div class="row"><input id="pv_q" placeholder="Name, email or LinkedIn URL" style="max-width:360px"><button class="btn" data-act="pvsearch">Search</button></div><div id="pv_res" style="margin-top:10px"></div></div>
+      <div class="grid g2"><div class="card"><h2>Retention</h2><div class="grid g2">
+        ${inp("governance.contact_retention_days", "Delete inactive business contacts after (days)", pv.retention.contact_days, "num")}
+        ${inp("governance.retention_days", "Delete dismissed signals after (days)", pv.retention.signals_days, "num")}
+        ${inp("governance.email_log_retention_days", "Delete email copies after (days)", pv.retention.email_log_days, "num")}
+        ${inp("governance.audit_retention_days", "Keep audit log for (days)", pv.retention.audit_days, "num")}</div>
+        <p class="small muted">Runs automatically every day. Minimum 30 days.</p>${can("configure") ? `<div class="row"><button class="btn sm primary" data-act="savegov">Save</button><button class="btn sm" data-act="runretention">Run now</button></div>` : ""}</div>
+      <div class="card"><h2>Backups</h2><p class="small">${pv.backups.type === "sqlite" ? `Daily database copies on the server's persistent disk, last 14 kept. Latest: <b>${esc(pv.backups.latest || "none yet")}</b> (${pv.backups.files.length} on disk).` : "Managed by the database provider."}</p>
+        <p class="small muted">Off-site copies (a second region or storage bucket) are recommended before production; see the compliance plan.</p>${can("configure") ? `<button class="btn sm" data-act="runbackup">Back up now</button>` : ""}</div></div>
+      <div class="grid g2"><div class="card"><h2>Policy acceptance</h2><table>${pv.acceptance.map((a) => `<tr><td><b>${esc(a.name || "")}</b><div class="small faint">${esc(a.email)}</div></td><td class="small">${a.at ? "Accepted " + fmt(a.at) : P("warn", "Not yet")}</td></tr>`).join("")}</table><p class="small faint">Email-only RMs accept when they first sign in.</p></div>
+      <div class="card"><h2>Suppression list (${pv.suppressions.length})</h2>${pv.suppressions.length ? `<table>${pv.suppressions.slice(0, 50).map((x) => `<tr><td><b>${esc(x.name)}</b><div class="small faint">${esc(x.organisation || "")}</div></td><td class="small">${esc(x.reason || "")}<div class="faint">${fmt(x.created_at)} · ${esc(x.by || "")}</div></td></tr>`).join("")}</table>` : '<p class="muted small">Nobody has opted out.</p>'}</div></div>`;
   } else if (tab === "audit") {
     const a = await api("/api/audit?limit=300");
     body = `<div class="card tablewrap"><h2>Audit log</h2><table><tr><th>When</th><th>Who</th><th>Action</th><th>Record</th><th>Detail</th></tr>${a.items.map((x) => `<tr><td class="small">${new Date(x.at * 1000).toLocaleString()}</td><td class="small">${esc(x.user_email)}</td><td>${P("line", x.action)}</td><td class="small mono">${esc(x.kind || "")} ${esc(x.record_id || "")}</td><td class="small mono" style="max-width:380px;overflow-wrap:anywhere">${esc(x.detail || "")}</td></tr>`).join("")}</table></div>`;
@@ -1341,9 +1399,11 @@ const ACT = {
   }),
   profile: () => modal(`<h2>Your profile</h2><form id="mpf" class="stack"><div><label>Name</label><input name="name" value="${esc(S.me.user.name || "")}"></div>
     <div><label>Sign-in email</label><input name="email" type="email" value="${esc(S.me.user.email)}"></div>
-    <div><label>New password (optional)</label><input name="new_password" type="password" autocomplete="new-password" minlength="8"></div>
+    <div><label>New password (optional)</label><input name="new_password" type="password" autocomplete="new-password" minlength="10"><div class="hint">At least 10 characters, upper and lower case and a number. Other devices are signed out.</div></div>
     <div><label>Current password (required to save)</label><input name="password" type="password" autocomplete="current-password" required></div>
-    <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+    <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>
+    <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px"><b>My data</b><p class="small muted" style="margin:4px 0 8px">Download a copy of your personal data, or ask for your account to be deleted (handled by the workspace admin within 30 days). <a href="/legal/privacy" target="_blank" rel="noopener">Privacy Policy</a></p>
+      <div class="row"><a class="btn sm" href="/api/me/export" download>Download my data (JSON)</a><button type="button" class="btn sm bad" data-act="deleteme">Request account deletion</button></div></div>`,
     (m) => { m.querySelector("#mpf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/me", Object.fromEntries(new FormData(e.target))); closeModal(); S.me = await api("/api/me"); toast("Profile saved"); render(); }); }; }),
   sentstep: (el) => guard(async () => { await post(`/api/outreach/${el.dataset.id}/sent`, { n: Number(el.dataset.n) }); toast("Logged as sent"); render(); }),
   replystep: (el) => guard(async () => { const s = prompt("Reply summary:"); if (s) { await post(`/api/outreach/${el.dataset.id}/reply`, { n: Number(el.dataset.n), summary: s }); toast("Reply logged; lead moved to Engaged"); render(); } }),
@@ -1423,6 +1483,29 @@ const ACT = {
     const o = el.dataset.o; const note = prompt(o === "confirmed" ? "How did the RM confirm? (optional, e.g. 'replied', 'said so on a call')" : "What happened? (e.g. 'in quarantine', 'not in inbox or junk')", "");
     if (note === null) return; await post(`/api/dispatches/${el.dataset.id}/delivery`, { outcome: o, note }); toast(o === "confirmed" ? "Receipt confirmed" : "Marked not received: follow-up open"); render();
   }),
+  cookieall: () => { setCookieChoice("all"); toast("Preferences will be remembered"); },
+  cookieess: () => { setCookieChoice("essential"); toast("Only essential storage is used"); },
+  cookieprefs: () => { try { localStorage.removeItem("aigtm_cookie_choice"); } catch (e) { /* ignore */ } cookieBanner(); },
+  deleteme: () => guard(async () => { const note = prompt("Ask for your account and personal data to be deleted. Optional note:", ""); if (note === null) return; await post("/api/me/delete-request", { note }); closeModal(); toast("Request recorded. The workspace admin will handle it within 30 days."); }),
+  setpw: (el) => guard(async () => { const pw = prompt(`Set a sign-in password for ${el.dataset.n}. At least 10 characters with upper and lower case and a number. Share it with them privately; they can change it in Profile.`); if (!pw) return; await post(`/api/members/${el.dataset.id}/password`, { password: pw }); toast("Password set. Their other sessions were signed out."); }),
+  newdsr: () => modal(`<h2>Log a data subject request</h2><form id="mdf" class="stack">
+      <div><label>From (name / email)</label><input name="subject" required></div>
+      <div><label>Type</label><select name="type">${Object.entries({ access: "Access / copy of data", erasure: "Erasure", objection: "Objection / stop contacting", correction: "Correction", portability: "Portability", opt_out: "Opt out of sale/sharing (CCPA)" }).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
+      <div><label>Jurisdiction (sets the deadline)</label><select name="jurisdiction"><option>UK</option><option>Singapore</option><option>California / US</option><option>Other</option></select></div>
+      <div><label>Notes (how it arrived, identity check)</label><textarea name="note" rows="2"></textarea></div>
+      <div class="row"><button class="btn primary">Log request</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+    (m) => { m.querySelector("#mdf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/privacy/dsr", Object.fromEntries(new FormData(e.target))); closeModal(); toast("Request logged with its deadline"); render(); }); }; }),
+  closedsr: (el) => guard(async () => { const o = prompt("Outcome (e.g. 'Data exported and sent', 'Erased', 'Identity not verified'):", "Completed"); if (!o) return; await post(`/api/privacy/dsr/${el.dataset.id}/close`, { outcome: o }); toast("Closed"); render(); }),
+  pvsearch: () => guard(async () => {
+    const q = document.getElementById("pv_q").value; const r = await api("/api/privacy/search?q=" + encodeURIComponent(q)); const box = document.getElementById("pv_res");
+    box.innerHTML = r.results.length ? `<table>${r.results.map((x) => x.suppressed ? `<tr><td><b>${esc(x.name)}</b><div class="small faint">${esc(x.organisation || "")}</div></td><td colspan="2">${P("line", "On suppression list")}</td></tr>`
+      : `<tr><td><b>${esc(x.name)}</b>${x.do_not_contact ? " " + P("bad", "do not contact") : ""}<div class="small faint">${esc(x.title || "")} · ${esc(x.organisation || "")}</div><div class="small faint">${x.leads} lead record(s)</div></td>
+        <td><div class="row" style="gap:4px;flex-wrap:wrap"><a class="btn sm" href="/api/privacy/contact/${x.contact_id}/export" download>Export</a><button class="btn sm" data-act="pvsuppress" data-id="${x.contact_id}">Stop contact</button><button class="btn sm bad" data-act="pverase" data-id="${x.contact_id}" data-n="${esc(x.name)}">Erase</button></div></td></tr>`).join("")}</table>` : '<p class="muted small">No match.</p>';
+  }),
+  pvsuppress: (el) => guard(async () => { if (!confirm("Stop all contact with this person? Outreach is stopped and they are added to the suppression list.")) return; await post(`/api/privacy/contact/${el.dataset.id}/suppress`, { reason: "objection" }); toast("Contact stopped and suppressed"); ACT.pvsearch(); }),
+  pverase: (el) => guard(async () => { const t = prompt(`Permanently erase ${el.dataset.n} and their leads, outreach and activity? This cannot be undone. A minimal suppression entry is kept so they are not re-added. Type ERASE to confirm.`); if (t !== "ERASE") return; const r = await post(`/api/privacy/contact/${el.dataset.id}/erase`, { confirm: "ERASE", reason: "erasure request" }); toast(`Erased (${r.records_removed} records)`); ACT.pvsearch(); }),
+  runretention: () => guard(async () => { const r = await post("/api/privacy/retention/run"); toast(`Retention run: ${r.contacts} contacts, ${r.signals} signals, ${r.email_logs} email copies removed`); render(); }),
+  runbackup: () => guard(async () => { const r = await post("/api/privacy/backup"); toast(r.latest ? "Backup saved: " + r.latest : "Backups are managed by the database provider"); render(); }),
   genplan: () => startJob(post("/api/plan/generate"), "Generating plan"),
 };
 const ACT_CHANGE = {
