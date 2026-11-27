@@ -134,14 +134,49 @@ def ai_classify(tenant, items, progress=None):
 LAST_AI_ERROR = {}  # tenant_id -> why the last AI call fell back to rules (reported in the scan result)
 
 
+CONF_CLASSES = ["Verified", "Strongly supported", "Partially verified", "Unverified", "Conflicting evidence"]
+
+
+def scan_filter(cfg):
+    """The saved scan configuration: which signals a scan should look for and keep. Empty list = no restriction."""
+    f = (cfg.get("signals") or {}).get("scan_filter") or {}
+    keys = [t["key"] for t in C.SIGNAL_TYPES]
+    return {"types": [t for t in (f.get("types") or []) if t in keys],
+            "strengths": [x for x in (f.get("strengths") or []) if x in C.STRENGTH_POINTS],
+            "confidence": [x for x in (f.get("confidence") or []) if x in CONF_CLASSES],
+            "saved_at": f.get("saved_at"), "saved_by": f.get("saved_by")}
+
+
+def filter_label(flt):
+    parts = []
+    if flt["strengths"]:
+        parts.append("strength: " + ", ".join(flt["strengths"]))
+    if flt["types"]:
+        parts.append("type: " + ", ".join(_type_label(t) for t in flt["types"]))
+    if flt["confidence"]:
+        parts.append("confidence: " + ", ".join(flt["confidence"]))
+    return "; ".join(parts) or "no restriction (all signals)"
+
+
+def _conf_allowed(flt, cls):
+    if not flt["confidence"]:
+        return True
+    # "Verified" needs a person: in a scan, accept the strongest automatic class and queue it for human verification.
+    allowed = set(flt["confidence"]) | ({"Strongly supported"} if "Verified" in flt["confidence"] else set())
+    return cls in allowed
+
+
 def signal_dedup_key(item):
     return re.sub(r"\W+", "", item["title"].lower())[:120]
 
 
-def ingest_items(tenant, items, user=None, progress=None):
-    """Classify fetched items and store the relevant ones as signals. Returns stored signals."""
+def ingest_items(tenant, items, user=None, progress=None, flt=None, stats=None, scan_id=None):
+    """Classify fetched items and store the relevant ones as signals. Returns stored signals.
+    flt (scan configuration) drops items whose type or strength was not selected; stats collects the counts per step."""
     cfg, tid = tenant["config"], tenant["id"]
+    stats = stats if stats is not None else {}
     fresh = [i for i in items if not db.find_by_dedup(tid, "signal", signal_dedup_key(i))]
+    stats.update(duplicates=len(items) - len(fresh), not_relevant=0, type_filtered=0, strength_filtered=0, stored=0)
     if not fresh:
         return [], 0
     classified, mode = {}, "rules"
@@ -157,6 +192,7 @@ def ingest_items(tenant, items, user=None, progress=None):
     for idx, it in enumerate(fresh):
         c = classified.get(idx) if mode == "ai" else rules_classify(it, cfg)
         if not c or not c.get("relevant"):
+            stats["not_relevant"] += 1
             continue
         text = it["title"] + " " + it.get("summary", "")
         company = (c.get("company") or "").strip()
@@ -166,6 +202,24 @@ def ingest_items(tenant, items, user=None, progress=None):
         if not _in_text(quote, text):
             quote = it["title"]  # never store a quote the source does not contain
         stype = c.get("signal_type") if c.get("signal_type") in [t["key"] for t in C.SIGNAL_TYPES] else "initiative"
+        strength = c.get("strength") if c.get("strength") in C.STRENGTH_POINTS else "Medium"
+        if flt and flt["types"] and stype not in flt["types"]:
+            stats["type_filtered"] += 1
+            continue
+        if flt and flt["strengths"] and strength not in flt["strengths"]:
+            stats["strength_filtered"] += 1
+            continue
+        by = "AI (%s)" % c.get("_provider") if mode == "ai" else "rule-based classifier"
+        pipeline = [
+            {"step": "Discovery", "detail": "Found by %s at %s, published %s" % (
+                ("query “%s”" % it["query"]) if it.get("query") else ("feed " + it["feed"]) if it.get("feed") else "manual URL",
+                it.get("publisher") or it.get("publisher_domain") or "source", _fmt_date(it.get("published")))},
+            {"step": "Validation", "detail": "Judged relevant to the client's ICP and offer by the %s%s; company %s" % (
+                by, ("; passed the scan configuration (%s)" % filter_label(flt)) if flt else "",
+                "confirmed in the source text" if company_verified else "not confirmed in the source (needs verification)")},
+            {"step": "Scoring & strength", "detail": "Type %s; strength %s; relevance %s/100. %s" % (
+                _type_label(stype), strength, int(c.get("relevance") or 0), (c.get("relevance_note") or "")[:200])},
+        ]
         data = {
             "company": company or "Unidentified", "company_in_source": company_verified,
             "type": stype, "type_label": _type_label(stype),
@@ -179,7 +233,7 @@ def ingest_items(tenant, items, user=None, progress=None):
             "published_at": it.get("published"), "detected_at": time.time(),
             "inference": {"relevance": int(c.get("relevance") or 0), "relevance_note": c.get("relevance_note", ""),
                           "recommended_action": c.get("recommended_action", ""), "by": c.get("_provider", "rules")},
-            "strength": c.get("strength") if c.get("strength") in C.STRENGTH_POINTS else "Medium",
+            "strength": strength, "pipeline": pipeline, "scan_id": scan_id,
             "conflict": bool(c.get("conflict")),
             "extracted_by": "ai:" + c.get("_provider", "") if mode == "ai" else "rules",
             "verified_by_human": False, "pinned": False, "query": it.get("query") or it.get("feed", ""),
@@ -187,50 +241,139 @@ def ingest_items(tenant, items, user=None, progress=None):
         rec, created = db.put(tid, "signal", data, status="new", dedup_key=signal_dedup_key(it))
         if created:
             stored.append(rec)
+            stats["stored"] += 1
     return stored, len(fresh)
 
 
+def _step(steps, name, count, detail):
+    steps.append({"step": name, "count": count, "detail": detail, "at": time.time()})
+
+
+def _add_pipeline(tid, sig_id, step, detail):
+    sig = db.get(tid, sig_id)
+    if sig:
+        db.update(tid, sig_id, {"pipeline": list(sig.get("pipeline") or []) + [{"step": step, "detail": detail}]})
+
+
 def run_scan(tenant_id, user=None, progress=None, query_override=None):
-    """Module 2 live engine: fetch -> classify -> store -> confidence -> accounts -> opportunities -> score."""
+    """Full live workflow, driven by the saved scan configuration:
+    discovery -> validation -> scoring & strength -> account mapping -> confidence -> opportunities -> evidence -> outputs."""
     tenant = db.get_tenant(tenant_id)
     cfg = tenant["config"]
     s = cfg["signals"]
-    queries = [query_override] if query_override else C.derived_queries(cfg)
+    flt = scan_filter(cfg)
+    steps, started = [], time.time()
+    run, _ = db.put(tenant_id, "scan_run", {"started_at": started, "filter": flt, "filter_label": filter_label(flt),
+                                            "query_override": query_override, "by": (user or {}).get("email", "scheduler"), "steps": []}, status="running")
+    scan_id = run["id"]
+    # 1. Discovery: queries focus on the selected signal types
+    base = [query_override] if query_override else C.derived_queries(cfg)
+    queries = list(base)
+    if flt["types"]:
+        kws = []
+        for t in C.SIGNAL_TYPES:
+            if t["key"] in flt["types"]:
+                kws += t["keywords"][:3]
+        queries = ["%s (%s)" % (q, " OR ".join(kws[:8])) for q in base]
+    feeds = [] if query_override else s["feeds"]
     if progress:
-        progress("Searching %d queries and %d feeds" % (len(queries), len(s["feeds"]) if not query_override else 0))
-    items, errors = sources.gather(queries, [] if query_override else s["feeds"], s["news_regions"], s["lookback_days"],
-                                   cfg["governance"]["blocked_domains"])
-    db.bump_usage(tenant_id, "fetches", len(queries) + len(s["feeds"]))
+        progress("Step 1/7 Discovery: searching %d queries and %d feeds" % (len(queries), len(feeds)))
+    items, errors = sources.gather(queries, feeds, s["news_regions"], s["lookback_days"], cfg["governance"]["blocked_domains"])
+    db.bump_usage(tenant_id, "fetches", len(queries) + len(feeds))
     items = items[: s["max_items"]]
+    _step(steps, "Discovery", len(items), "%d queries%s and %d feeds searched (last %d days); %d unique items fetched%s" % (
+        len(queries), " focused on " + ", ".join(_type_label(t) for t in flt["types"]) if flt["types"] else "", len(feeds), s["lookback_days"], len(items),
+        "; %d source errors" % len(errors) if errors else ""))
+    # 2-3. Validation + scoring/strength (classification limited to the selected types)
+    scoped = dict(tenant, config=dict(cfg, signals=dict(s, types=[t for t in s["types"] if not flt["types"] or t in flt["types"]] or flt["types"])))
     if progress:
-        progress("Fetched %d unique items; classifying" % len(items))
-    stored, considered = ingest_items(tenant, items, user, progress)
+        progress("Step 2/7 Validation: classifying %d items" % len(items))
+    stats = {}
+    stored, considered = ingest_items(scoped, items, user, progress, flt=flt, stats=stats, scan_id=scan_id)
+    _step(steps, "Validation", considered - stats.get("not_relevant", 0), "%d new items checked (%d already known); %d not relevant to the client's ICP/offer%s" % (
+        considered, stats.get("duplicates", 0), stats.get("not_relevant", 0), "" if not (flt["types"] or flt["strengths"]) else
+        "; %d removed by type filter, %d by strength filter" % (stats.get("type_filtered", 0), stats.get("strength_filtered", 0))))
+    by_strength = {}
+    for x in stored:
+        by_strength[x["strength"]] = by_strength.get(x["strength"], 0) + 1
+    _step(steps, "Scoring & strength", len(stored), "%d signals classified and scored: %s" % (
+        len(stored), ", ".join("%d %s" % (n, k) for k, n in sorted(by_strength.items())) or "none"))
+    # 4. Account mapping
     if progress:
-        progress("Stored %d new signals; linking accounts and opportunities" % len(stored))
-    accounts_touched = set()
+        progress("Step 4/7 Account mapping")
+    accounts_touched, unmapped = set(), 0
     for sig in stored:
         acc = link_signal_to_account(tenant, sig)
         if acc:
             accounts_touched.add(acc["id"])
+            _add_pipeline(tenant_id, sig["id"], "Account mapping", "Linked to account %s" % acc["name"])
+        else:
+            unmapped += 1
+            _add_pipeline(tenant_id, sig["id"], "Account mapping", "Company could not be identified with confidence; left unlinked for an analyst")
+    _step(steps, "Account mapping", len(accounts_touched), "%d accounts matched or created; %d signals without a confirmed company" % (len(accounts_touched), unmapped))
+    # 5. Confidence (evidence quality) + confidence filter
     for aid in accounts_touched:
         refresh_confidence_for_account(tenant, aid)
-    opps = 0
-    ranked = sorted(stored, key=lambda x: x["inference"]["relevance"], reverse=True)
-    for sig in ranked[:15]:
+    refresh_confidence_unlinked(tenant)
+    kept, conf_filtered = [], 0
+    for sig in stored:
         sig = db.get(tenant_id, sig["id"])
-        if sig["inference"]["relevance"] >= 40 and sig.get("account_id"):
-            if build_opportunity(tenant, sig, progress=progress):
+        cls = (sig.get("confidence") or {}).get("class", "Unverified")
+        if _conf_allowed(flt, cls):
+            kept.append(sig)
+            _add_pipeline(tenant_id, sig["id"], "Evidence & confidence", "%s (evidence score %s). %s" % (
+                cls, (sig.get("confidence") or {}).get("score"), "; ".join((sig.get("confidence") or {}).get("reasons", [])[:3])))
+        else:
+            conf_filtered += 1
+            db.update(tenant_id, sig["id"], {"filtered_reason": "Confidence %s is outside the saved scan configuration" % cls}, status="filtered")
+            _add_pipeline(tenant_id, sig["id"], "Evidence & confidence", "%s: outside the saved configuration (%s), set aside" % (cls, ", ".join(flt["confidence"])))
+    _step(steps, "Evidence & confidence", len(kept), "%d signals with a source quote and evidence score kept%s" % (
+        len(kept), "; %d set aside by the confidence filter" % conf_filtered if flt["confidence"] else ""))
+    # 6. Opportunities
+    if progress:
+        progress("Step 6/7 Opportunity identification")
+    opps, new_opp_ids = 0, []
+    ranked = sorted(kept, key=lambda x: x["inference"]["relevance"], reverse=True)
+    for sig in ranked:
+        sig = db.get(tenant_id, sig["id"])
+        if opps < 15 and sig["inference"]["relevance"] >= 40 and sig.get("account_id"):
+            o = build_opportunity(tenant, sig, progress=progress)
+            if o:
                 opps += 1
+                new_opp_ids.append(o["id"])
+                _add_pipeline(tenant_id, sig["id"], "Opportunity", "Opportunity created with status “%s”: %s" % (o["status"], (o.get("rationale") or "")[:160]))
+                continue
+        _add_pipeline(tenant_id, sig["id"], "Opportunity", "No opportunity yet: %s" % (
+            "company not linked to an account" if not sig.get("account_id") else "relevance below 40" if sig["inference"]["relevance"] < 40 else "already has one"))
     for aid in accounts_touched:
         score_account(tenant, aid)
-    db.audit(tenant_id, user, "scan", "signal", None, {"queries": len(queries), "fetched": len(items), "new_signals": len(stored), "errors": errors[:5]})
+    _step(steps, "Opportunity identification", opps, "%d opportunities created from %d kept signals; %d accounts rescored" % (opps, len(kept), len(accounts_touched)))
+    # 7. Final outputs: intelligence briefs for human approval
+    briefs = 0
+    try:
+        from . import delivery as D
+        briefs = D.prepare_all(tenant, user)
+        for oid in new_opp_ids:
+            b = db.find_by_dedup(tenant_id, "brief", oid)
+            o = db.get(tenant_id, oid)
+            if b and o:
+                for sid in o.get("signal_ids") or []:
+                    _add_pipeline(tenant_id, sid, "Output", "Intelligence brief prepared and waiting in Human approval")
+    except Exception as e:  # outputs must never break the scan
+        errors.append("brief preparation: %s" % str(e)[:120])
+    _step(steps, "Final output", briefs, "%d intelligence briefs prepared for Human approval" % briefs)
+    db.audit(tenant_id, user, "scan", "signal", None, {"queries": len(queries), "fetched": len(items), "new_signals": len(stored), "kept": len(kept),
+                                                       "filter": filter_label(flt), "errors": errors[:5]})
     cfg_now = db.get_tenant(tenant_id)["config"]
     cfg_now["signals"]["last_scan_at"] = time.time()
     db.save_tenant_config(tenant_id, cfg_now)
     ai_error = LAST_AI_ERROR.pop(tenant_id, None)
-    return {"fetched": len(items), "considered": considered, "new_signals": len(stored), "accounts": len(accounts_touched),
-            "opportunities": opps, "errors": errors[:10], "ai_fallback": ai_error,
-            "mode": "rules" if (ai_error or not ai.has_ai()) else "ai"}
+    mode = "rules" if (ai_error or not ai.has_ai()) else "ai"
+    db.update(tenant_id, scan_id, {"steps": steps, "finished_at": time.time(), "signal_ids": [x["id"] for x in kept], "mode": mode,
+                                   "set_aside_ids": [x["id"] for x in stored if x["id"] not in {k["id"] for k in kept}], "errors": errors[:10],
+                                   "ai_fallback": ai_error}, status="done")
+    return {"scan_id": scan_id, "fetched": len(items), "considered": considered, "new_signals": len(kept), "accounts": len(accounts_touched),
+            "opportunities": opps, "briefs": briefs, "errors": errors[:10], "ai_fallback": ai_error, "mode": mode, "filter": filter_label(flt)}
 
 
 # ---------------------------------------------------------------- Module 4: search confidence

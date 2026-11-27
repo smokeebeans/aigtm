@@ -373,6 +373,30 @@ def scan(request: Request, p: dict = Body(default={})):
     return {"job_id": jobs.start(c.tid, "scan", I.run_scan, c.tid, c.user, query_override=(p.get("query") or None))}
 
 
+@app.get("/api/scan-config")
+def get_scan_config(request: Request):
+    c = ctx(request)
+    flt = I.scan_filter(c.tenant["config"])
+    runs = db.find(c.tid, "scan_run", limit=5)
+    return {"filter": flt, "label": I.filter_label(flt), "runs": runs, "confidence_classes": I.CONF_CLASSES,
+            "strengths": list(C.STRENGTH_POINTS), "types": [{"key": t["key"], "label": t["label"]} for t in C.SIGNAL_TYPES]}
+
+
+@app.put("/api/scan-config")
+def put_scan_config(request: Request, p: dict = Body(...)):
+    """Save which signals the next scans look for and keep (type, strength, confidence). Stays active until changed."""
+    c = ctx(request)
+    c.need("write")
+    cfg = c.tenant["config"]
+    keys = [t["key"] for t in C.SIGNAL_TYPES]
+    flt = {"types": [t for t in p.get("types") or [] if t in keys], "strengths": [x for x in p.get("strengths") or [] if x in C.STRENGTH_POINTS],
+           "confidence": [x for x in p.get("confidence") or [] if x in I.CONF_CLASSES], "saved_at": time.time(), "saved_by": c.user["email"]}
+    cfg["signals"]["scan_filter"] = flt
+    db.save_tenant_config(c.tid, cfg)
+    db.audit(c.tid, c.user, "scan_config_saved", None, None, {"filter": I.filter_label(I.scan_filter(cfg))})
+    return {"filter": I.scan_filter(cfg), "label": I.filter_label(I.scan_filter(cfg))}
+
+
 @app.post("/api/signals/manual")
 def manual_signal(request: Request, p: dict = Body(...)):
     """Add a signal from a URL the analyst found. The page is fetched so the evidence is real."""

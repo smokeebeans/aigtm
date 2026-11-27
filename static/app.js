@@ -462,30 +462,60 @@ document.addEventListener("change", (e) => {
 
 // ---------- Module 2: signals
 PAGES.signals = async () => {
-  const f = S.filters.signals || (S.filters.signals = { q: "", type: "", conf: "", status: "active" });
-  let items = await records("signal", { limit: 800 });
-  const all = items.length;
-  if (f.status === "pinned") items = items.filter((s) => s.pinned && s.status !== "dismissed");
-  if (f.status === "pinned") { /* filtered above */ } else if (f.status === "active") items = items.filter((s) => s.status !== "dismissed"); else if (f.status) items = items.filter((s) => s.status === f.status);
-  if (f.type) items = items.filter((s) => s.type === f.type);
-  if (f.conf) items = items.filter((s) => (s.confidence || {}).class === f.conf);
+  const sc = await api("/api/scan-config");
+  const saved = sc.filter;
+  // First visit: start from the saved scan configuration (it stays active until changed and saved again)
+  const f = S.filters.signals || (S.filters.signals = { q: "", type: saved.types[0] || "", strength: saved.strengths[0] || "", conf: saved.confidence[0] || "", status: "active", scope: "all" });
+  const everything = await records("signal", { limit: 1000 });
+  const run = (sc.runs || [])[0];
+  const runIds = new Set(run ? [...(run.signal_ids || []), ...(run.set_aside_ids || [])] : []);
+  const byStatus = (list) => f.status === "pinned" ? list.filter((s) => s.pinned && s.status !== "dismissed")
+    : f.status === "active" ? list.filter((s) => s.status !== "dismissed" && s.status !== "filtered") : f.status ? list.filter((s) => s.status === f.status) : list;
+  let base = byStatus(everything);
+  if (f.scope === "latest") base = base.filter((s) => runIds.has(s.id));
+  const pass = (s, skip) => (skip === "type" || !f.type || s.type === f.type) && (skip === "strength" || !f.strength || s.strength === f.strength)
+    && (skip === "conf" || !f.conf || (s.confidence || {}).class === f.conf);
+  let items = base.filter((s) => pass(s));
   if (f.q) items = items.filter((s) => JSON.stringify(s).toLowerCase().includes(f.q.toLowerCase()));
   items.sort((a, b) => (b.pinned - a.pinned) || ((b.published_at || 0) - (a.published_at || 0)));
-  const types = [...new Set((await records("signal", { limit: 800 })).map((s) => s.type + "|" + s.type_label))];
-  return head("Buying signals", `Live, dated public signals with source links. ${all} total.`,
+  const count = (skip, test) => base.filter((s) => pass(s, skip) && test(s)).length;
+  const sel = { types: f.type ? [f.type] : [], strengths: f.strength ? [f.strength] : [], confidence: f.conf ? [f.conf] : [] };
+  const same = JSON.stringify(sel) === JSON.stringify({ types: saved.types, strengths: saved.strengths, confidence: saved.confidence });
+  const lbl = (t) => (sc.types.find((x) => x.key === t) || {}).label || t;
+  const selLabel = [sel.strengths.length ? "strength: " + sel.strengths.join(", ") : "", sel.types.length ? "type: " + sel.types.map(lbl).join(", ") : "", sel.confidence.length ? "confidence: " + sel.confidence.join(", ") : ""].filter(Boolean).join("; ") || "all signals";
+  return head("Buying signals", `Live, dated public signals with source links. ${everything.length} total${f.scope === "latest" ? " · showing the latest scan" : ""}.`,
     can("write") ? `<button class="btn" data-act="addsignal">+ Add from URL</button><button class="btn" data-act="customscan">Scan a custom query</button>` : "") +
-    `<div class="card" style="margin-bottom:12px"><div class="row">
-      <input id="f_q" placeholder="Search signals, companies, publishers" value="${esc(f.q)}" style="flex:2;min-width:200px">
-      <select id="f_type" style="flex:1;min-width:150px"><option value="">All signal types</option>${types.map((t) => { const [k, l] = t.split("|"); return `<option value="${k}" ${f.type === k ? "selected" : ""}>${esc(l)}</option>`; }).join("")}</select>
-      <select id="f_conf" style="flex:1;min-width:150px"><option value="">All confidence</option>${["Verified", "Strongly supported", "Partially verified", "Unverified", "Conflicting evidence"].map((c) => `<option ${f.conf === c ? "selected" : ""}>${c}</option>`).join("")}</select>
-      <select id="f_status" style="flex:1;min-width:130px">${[["active", "Not dismissed"], ["pinned", "★ Pinned"], ["", "All"], ["new", "New"], ["reviewed", "Reviewed"], ["promoted", "Has opportunity"], ["dismissed", "Dismissed"]].map(([v, l]) => `<option value="${v}" ${f.status === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-    </div></div>` +
-    (items.length ? items.map(signalCard).join("") : emptyCard("No signals match", f.status === "pinned" ? "Pin (☆) the signals you want to keep at the top." : "Run a live scan or change the filters.", can("write") ? `<button class="btn primary" data-act="scan">Scan now</button>` : ""));
+    `<div class="card" style="margin-bottom:12px">
+      <div class="row" style="flex-wrap:wrap">
+        <input id="f_q" placeholder="Search signals, companies, publishers" value="${esc(f.q)}" style="flex:2;min-width:200px">
+        <select id="f_strength" style="flex:1;min-width:140px"><option value="">All strengths (${count("strength", () => true)})</option>${sc.strengths.map((x) => `<option value="${x}" ${f.strength === x ? "selected" : ""}>${x} (${count("strength", (s) => s.strength === x)})</option>`).join("")}</select>
+        <select id="f_type" style="flex:1;min-width:150px"><option value="">All signal types (${count("type", () => true)})</option>${sc.types.map((t) => `<option value="${t.key}" ${f.type === t.key ? "selected" : ""}>${esc(t.label)} (${count("type", (s) => s.type === t.key)})</option>`).join("")}</select>
+        <select id="f_conf" style="flex:1;min-width:150px"><option value="">All confidence (${count("conf", () => true)})</option>${sc.confidence_classes.map((c) => `<option ${f.conf === c ? "selected" : ""}>${c} (${count("conf", (s) => (s.confidence || {}).class === c)})</option>`).join("")}</select>
+        <select id="f_status" style="flex:1;min-width:130px">${[["active", "Not dismissed"], ["pinned", "★ Pinned"], ["", "All"], ["new", "New"], ["reviewed", "Reviewed"], ["promoted", "Has opportunity"], ["filtered", "Set aside by scan config"], ["dismissed", "Dismissed"]].map(([v, l]) => `<option value="${v}" ${f.status === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      </div>
+      <div class="row between" style="margin-top:10px;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding-top:10px">
+        <div class="small"><b>Scan configuration:</b> ${esc(sc.label)}${saved.saved_at ? ` <span class="faint">· saved ${ago(saved.saved_at)} by ${esc(saved.saved_by || "")}</span>` : ""}
+          ${same ? "" : `<div style="color:var(--warn)">Your selection (${esc(selLabel)}) is not saved yet: it only filters this view until you save it.</div>`}
+          ${sel.confidence.includes("Verified") ? `<div class="faint">New scan results cannot be human-verified yet, so a scan keeps “Strongly supported” signals for verification.</div>` : ""}</div>
+        ${can("write") ? `<div class="row"><button class="btn sm ${same ? "" : "primary"}" data-act="savescancfg" ${same ? "disabled" : ""}>Save configuration</button>
+          <button class="btn sm ${same ? "primary" : ""}" data-act="scan" ${same ? "" : 'title="Save the configuration first to scan with it"'}>Scan now with saved configuration</button>
+          ${saved.types.length || saved.strengths.length || saved.confidence.length ? `<button class="btn sm" data-act="clearscancfg">Clear configuration</button>` : ""}</div>` : ""}
+      </div></div>` +
+    (run ? scanRunPanel(run, f) : "") +
+    (items.length ? items.map(signalCard).join("") : emptyCard("No signals match", f.status === "pinned" ? "Pin (☆) the signals you want to keep at the top." : f.scope === "latest" ? "The latest scan found nothing matching. Change the configuration and scan again, or show all results." : "Save this selection as the scan configuration and run a new scan, or change the filters.", can("write") ? `<button class="btn primary" data-act="${same ? "scan" : "savescancfg"}">${same ? "Scan now" : "Save configuration"}</button>` : ""));
 };
+function scanRunPanel(run, f) {
+  const done = run.status === "done";
+  return `<div class="card" style="margin-bottom:12px"><div class="row between"><div><h2 style="margin:0">Latest scan ${done ? P("ok", "complete") : P("warn", run.status)}</h2>
+      <div class="small muted">${new Date((run.started_at || 0) * 1000).toLocaleString()} · by ${esc(run.by || "")} · configuration: ${esc(run.filter_label || "all signals")}${run.mode ? ` · ${run.mode === "ai" ? "AI classification" : "rule-based classification (no AI key or credit)"}` : ""}</div></div>
+      <div class="row"><button class="btn sm ${f.scope === "latest" ? "primary" : ""}" data-act="scanscope" data-v="${f.scope === "latest" ? "all" : "latest"}">${f.scope === "latest" ? "Showing this scan's results · show all" : "Show only this scan's results"}</button></div></div>
+    <div class="flow" style="margin-top:10px;flex-wrap:wrap">${(run.steps || []).map((x, i) => `<div class="step" title="${esc(x.detail)}"><div class="l">${i + 1}. ${esc(x.step)}</div><div style="font-weight:700;font-size:18px">${x.count}</div><div class="small faint" style="max-width:220px">${esc(x.detail)}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>
+    ${(run.errors || []).length ? `<details class="small"><summary>${run.errors.length} source error(s)</summary>${run.errors.map((e) => `<div class="faint">${esc(String(e))}</div>`).join("")}</details>` : ""}</div>`;
+}
 AFTER.signals = () => {
   const f = S.filters.signals;
   const bind = (id, k) => { const el = document.getElementById(id); el.onchange = () => { f[k] = el.value; render(); }; };
-  bind("f_type", "type"); bind("f_conf", "conf"); bind("f_status", "status");
+  bind("f_type", "type"); bind("f_conf", "conf"); bind("f_status", "status"); bind("f_strength", "strength");
   const q = document.getElementById("f_q");
   q.onkeydown = (e) => { if (e.key === "Enter") { f.q = q.value; render(); } };
 };
@@ -501,6 +531,8 @@ function signalCard(s) {
       <div class="facts small"><div class="tag-fact">Fact · from the source</div>“${esc(facts.evidence_quote || s.title)}”${facts.summary && facts.summary !== s.title ? `<div class="muted" style="margin-top:4px">${esc(facts.summary.slice(0, 280))}</div>` : ""}</div>
       <div class="infer small"><div class="tag-inf">Inference · ${esc(inf.by || "")}</div>Relevance ${inf.relevance || 0}/100. ${esc(inf.relevance_note || "")}<div style="margin-top:4px"><b>Next:</b> ${esc(inf.recommended_action || "")}</div></div>
     </div>
+    ${(s.pipeline || []).length ? `<details style="margin-top:8px"><summary>How this signal was processed (${s.pipeline.length} steps)</summary><ol class="small muted" style="margin:6px 0;padding-left:18px">${s.pipeline.map((p) => `<li><b style="color:var(--text)">${esc(p.step)}</b>: ${esc(p.detail)}</li>`).join("")}</ol></details>` : ""}
+    ${s.status === "filtered" ? `<div class="small" style="color:var(--warn);margin-top:6px">Set aside: ${esc(s.filtered_reason || "outside the scan configuration")}</div>` : ""}
     ${c.reasons ? `<details style="margin-top:8px"><summary>Why “${esc(c.class)}” (evidence score ${c.score})</summary><ul class="small muted">${c.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : ""}
     ${can("write") ? `<div class="row" style="margin-top:10px">
       <button class="btn sm ok" data-act="verifysig" data-id="${s.id}">✓ Verified</button>
@@ -1184,7 +1216,11 @@ const ACT = {
   logout: () => guard(async () => { await post("/api/auth/logout"); S.me = null; root.innerHTML = ""; renderAuth(); }),
   menu: () => document.getElementById("side").classList.toggle("open"),
   theme: () => toggleTheme(),
-  scan: () => startJob(post("/api/scan"), "Live scan"),
+  scan: () => startJob(post("/api/scan"), "Live scan", (r) => { const f = S.filters.signals || (S.filters.signals = { q: "", type: "", strength: "", conf: "", status: "active" }); f.scope = "latest"; f.q = "";
+    toast(`Scan complete (${r.filter || "all signals"}): ${r.new_signals} new signals kept, ${r.opportunities} opportunities, ${r.briefs || 0} briefs for approval`); if (location.hash.startsWith("#/signals")) render(); else location.hash = "#/signals"; }),
+  savescancfg: () => guard(async () => { const f = S.filters.signals; await api("/api/scan-config", { method: "PUT", body: { types: f.type ? [f.type] : [], strengths: f.strength ? [f.strength] : [], confidence: f.conf ? [f.conf] : [] } }); toast("Scan configuration saved. Next scans will use it."); render(); }),
+  clearscancfg: () => guard(async () => { if (!confirm("Clear the scan configuration? Scans will look for all signals again.")) return; await api("/api/scan-config", { method: "PUT", body: { types: [], strengths: [], confidence: [] } }); Object.assign(S.filters.signals, { type: "", strength: "", conf: "" }); toast("Configuration cleared"); render(); }),
+  scanscope: (el) => { S.filters.signals.scope = el.dataset.v; render(); },
   customscan: () => { const q = prompt("Search query to scan now (for example: \"company name\" expansion):"); if (q) startJob(post("/api/scan", { query: q }), "Live scan"); },
   assist: (el) => guard(async () => {
     const out = document.getElementById("as_out");

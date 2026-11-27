@@ -1,0 +1,317 @@
+<title>AIGTM Compliance Plan</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: a single reading column with a section index; tables scroll inside their own frames. */
+:root {
+  --bg: #f6f5fa; --panel: #ffffff; --ink: #1b1830; --muted: #5d5874; --line: #e3dfee; --soft: #f0edf9;
+  --accent: #6236e0; --accent-ink: #4b25c0;
+  --ok: #1f7a4a; --ok-bg: #e4f3ea; --warn: #9a5a00; --warn-bg: #fdf0da; --bad: #b3261e; --bad-bg: #fbe5e3;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12101c; --panel: #1b1829; --ink: #ece9f7; --muted: #a8a2c2; --line: #2d2942; --soft: #221e33;
+  --accent: #a58bff; --accent-ink: #c3b3ff;
+  --ok: #6fd39d; --ok-bg: #173527; --warn: #f2bd6b; --warn-bg: #3a2b14; --bad: #ff9d94; --bad-bg: #3d1c1a; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12101c; --panel: #1b1829; --ink: #ece9f7; --muted: #a8a2c2; --line: #2d2942; --soft: #221e33;
+  --accent: #a58bff; --accent-ink: #c3b3ff;
+  --ok: #6fd39d; --ok-bg: #173527; --warn: #f2bd6b; --warn-bg: #3a2b14; --bad: #ff9d94; --bad-bg: #3d1c1a; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font: 15px/1.6 var(--body); }
+.wrap { max-width: 1040px; margin: 0 auto; padding-block: 28px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+header.top { display: grid; gap: 8px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.eyebrow { font: 600 12px/1 var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.2; margin: 0; }
+h1 { font-size: clamp(28px, 4vw, 38px); }
+h2 { font-size: 24px; margin-bottom: 6px; }
+h3 { font-size: 17px; margin: 18px 0 6px; }
+p { margin: 0 0 10px; max-width: 72ch; }
+.lede { color: var(--muted); font-size: 16px; max-width: 70ch; }
+nav.toc { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 18px 0 8px; font-size: 13px; }
+nav.toc a { color: var(--muted); text-decoration: none; border-bottom: 1px solid transparent; }
+nav.toc a:hover, nav.toc a:focus-visible { color: var(--accent); border-bottom-color: var(--accent); outline: none; }
+section { padding-top: 30px; display: grid; gap: 10px; min-width: 0; }
+.note { background: var(--warn-bg); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 14px; }
+.note b { color: var(--warn); }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) { .grid3, .grid2 { grid-template-columns: 1fr; } }
+.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 2px; }
+.stat .k { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+.stat .v { font: 700 26px/1.15 var(--display); font-variant-numeric: tabular-nums; }
+.stat .s { font-size: 13px; color: var(--muted); }
+.tbl { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); background: var(--soft); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.total td { font-weight: 700; background: var(--soft); }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 1px 9px; white-space: nowrap; }
+.pill.ok { color: var(--ok); background: var(--ok-bg); }
+.pill.warn { color: var(--warn); background: var(--warn-bg); }
+.pill.bad { color: var(--bad); background: var(--bad-bg); }
+a { color: var(--accent-ink); }
+ul { margin: 0 0 8px; padding-left: 20px; max-width: 76ch; }
+li { margin: 3px 0; }
+code { font-size: 13px; background: var(--soft); padding: 1px 5px; border-radius: 5px; }
+.small { font-size: 13px; color: var(--muted); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+.panel h3 { margin-top: 0; }
+footer { margin-top: 36px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+</style>
+
+<div class="wrap">
+<header class="top">
+  <div class="eyebrow">EvolvWorks AI GTM · UK · US · Singapore</div>
+  <h1>Compliance, legal, technical and cost plan</h1>
+  <p class="lede">What the dashboard does with personal data, what each market requires, what is already built into the product, what is left, and what it costs to run it properly. Prepared 27 Nov 2026 for https://aigtm.onrender.com.</p>
+  <div class="note"><b>Legal review required.</b> The legal documents are working drafts written from how the Platform actually behaves. They must be reviewed and finalised by qualified counsel in the UK, the US and Singapore before they are relied on. Costs are estimates in USD as of November 2026.</div>
+  <nav class="toc" aria-label="Sections">
+    <a href="#summary">Summary</a><a href="#datamap">Data map</a><a href="#public-data">Public-source data</a><a href="#regions">Regional requirements</a><a href="#documents">Legal documents</a>
+    <a href="#implemented">Built into the dashboard</a><a href="#gaps">Remaining gaps</a><a href="#costs">Costs</a><a href="#maintenance">Maintenance</a><a href="#roadmap">Roadmap</a>
+  </nav>
+</header>
+
+<section id="summary">
+  <h2>Executive summary</h2>
+  <p>The Platform processes two kinds of personal data: account data for Platform users (EvolvWorks staff and client relationship managers) and public, professional information about senior business contacts at target organisations. It holds no sensitive or special category data, no government identifiers and no bank customer data. That keeps the risk profile moderate, but the business contact data and B2B outreach bring it squarely under UK GDPR and PECR, Singapore's PDPA and Spam Control Act, and US CAN-SPAM.</p>
+  <div class="grid3">
+    <div class="stat"><span class="k">Already in the product</span><span class="v">15 controls</span><span class="s">Legal pages, consent, data rights tools, retention, backups, sign-in protection</span></div>
+    <div class="stat"><span class="k">One-time setup</span><span class="v">$13.5k–$36k</span><span class="s">Counsel in three markets, DPIA/LIA, hardening, pen test</span></div>
+    <div class="stat"><span class="k">Running cost (recommended)</span><span class="v">~$1,420 / mo</span><span class="s">About $23,200 a year including annual review and pen test</span></div>
+  </div>
+  <p><b>All intelligence comes from open, publicly available sources:</b> company websites and press releases, news articles, regulatory filings, and public professional profiles. Nothing is bought from data brokers, nothing is taken from private or restricted systems, no personal social media is used, and no confidential client or bank customer data is loaded into the Platform. Every fact links back to the public page it came from, and a person checks it before it reaches an RM or a prospect. This is what keeps the risk low.</p>
+  <p>The laws still apply to names, job titles and LinkedIn links, even when they are public. The difference public data makes in each market is set out under <a href="#public-data">Public-source data</a> below; the main residual duties are a lawful-basis record, an easy opt-out, and honouring objections and deletion requests.</p>
+  <p>Before the Platform is used with live client data at scale: fill the entity placeholders, have counsel finalise the documents, sign the DPA with each client and with each vendor, appoint the Singapore Data Protection Officer, close the remaining technical gaps (MFA, off-site backups, secret storage, monitoring) and run a penetration test. The roadmap below fits this into 12 weeks.</p>
+</section>
+
+<section id="datamap">
+  <h2>Data map</h2>
+  <div class="tbl"><table>
+    <tr><th>Who</th><th>Data held</th><th>Source</th><th>Purpose</th></tr>
+    <tr><td><b>Platform users</b> (EvolvWorks staff, client admins)</td><td>Name, work email, role, salted PBKDF2 password hash, session, audit log of actions, policy acceptances</td><td>User, admin</td><td>Accounts, security, accountability</td></tr>
+    <tr><td><b>Relationship managers</b> (client staff)</td><td>As above, plus intelligence assigned to them, Accept / Hold / Reject responses, notes, instructions, emails they record as sent, when an email or link was opened</td><td>Admin, RM, email links</td><td>Delivering intelligence and tracking decisions</td></tr>
+    <tr><td><b>Business contacts</b> (prospects)</td><td>Name, title, employer, business region, LinkedIn and source links, related company news, engagement history, outreach drafts, lawful-basis note, opt-out status</td><td>Public sources: company sites, press, filings, public professional profiles</td><td>B2B market intelligence and outreach preparation for clients</td></tr>
+    <tr><td><b>Visitors</b> to public pages</td><td>Server logs (IP, browser) at the host</td><td>Browser</td><td>Delivering the page</td></tr>
+  </table></div>
+  <div class="grid2">
+    <div class="panel"><h3>Where it is stored</h3><ul>
+      <li>Render, <b>Singapore region</b>: one web service and SQLite on a 5 GB persistent disk.</li>
+      <li>Daily database copies on the same disk, 14 kept.</li>
+      <li>Secrets (API keys, SMTP for the server) in Render environment variables. A workspace's own SMTP password is currently stored in the database.</li></ul></div>
+    <div class="panel"><h3>Where it goes</h3><ul>
+      <li><b>Anthropic</b> (US): AI analysis and drafting. <b>OpenAI</b> (US): fallback only if enabled.</li>
+      <li><b>SendGrid</b> (US): planned email delivery to RMs. <b>Gmail</b>: manual sends by EvolvWorks staff today.</li>
+      <li><b>Google News RSS</b> and public websites: read only, no personal data sent.</li></ul></div>
+  </div>
+  <p class="small">Browser storage: one essential, HTTP-only, Secure session cookie (14 days). Theme and selected market are stored only if the visitor allows preferences in the cookie banner. No analytics, advertising or third-party scripts.</p>
+</section>
+
+<section id="public-data">
+  <h2>Public-source data: what it changes</h2>
+  <p>The Platform's research is open-source intelligence: it reads what organisations and people have chosen to publish about themselves in a professional capacity. That materially lowers the compliance burden, but it does not remove it, because the three markets treat public information about named individuals differently.</p>
+  <div class="tbl"><table>
+    <tr><th>Market</th><th>Effect of using only public information</th><th>What still applies</th></tr>
+    <tr><td><b>Singapore</b> (PDPA)</td><td><span class="pill ok">Strong relief</span> Personal data that is publicly available can be collected, used and disclosed <b>without consent</b> under the PDPA's publicly available data exception. Business contact information used for business purposes is largely outside the PDPA's main obligations.</td><td>Protection (security), retention limits, accuracy, the Transfer Limitation Obligation when data leaves Singapore, a DPO, and the Spam Control Act / DNC rules for messages and calls.</td></tr>
+    <tr><td><b>United States</b> (CCPA/CPRA)</td><td><span class="pill ok">Strong relief</span> "Publicly available information" (lawfully made available in government records, or by the person, or widely distributed media) is <b>excluded from the definition of personal information</b>. B2B contact data also falls outside most state privacy laws.</td><td>CAN-SPAM for commercial email (opt-out, accurate headers, postal address), state breach-notification laws for data the Platform does hold, TCPA if calling.</td></tr>
+    <tr><td><b>United Kingdom</b> (UK GDPR, PECR)</td><td><span class="pill warn">Partial relief</span> There is <b>no exemption for public data</b>: a named person's job title and LinkedIn page are personal data. Public availability does support the "legitimate interests" basis and makes the processing expected and low-risk.</td><td>A short Legitimate Interests Assessment, a privacy notice to contacts (at the latest in the first message), honouring objections at once, and a PECR opt-out in every email.</td></tr>
+  </table></div>
+  <p class="small">In short: using only open, public, professional information is the right foundation and the main reason the remaining work is a set of light, standard steps (notices, opt-outs, records), not a heavy programme. Counsel should confirm these positions for each client.</p>
+</section>
+
+<section id="regions">
+  <h2>Regional compliance requirements</h2>
+  <h3>United Kingdom: UK GDPR, Data Protection Act 2018, PECR</h3>
+  <div class="tbl"><table>
+    <tr><th>Requirement</th><th>What it means here</th><th>Status</th></tr>
+    <tr><td>Lawful basis for B2B contacts</td><td>Legitimate interests, backed by a written Legitimate Interests Assessment (LIA); right to object honoured at once</td><td><span class="pill warn">LIA to write</span></td></tr>
+    <tr><td>Transparency</td><td>Privacy Policy covering all three groups; a privacy notice to contacts within one month of collecting their data (Art. 14), at the latest in the first message</td><td><span class="pill ok">Policy live</span> <span class="pill warn">Art. 14 wording for first outreach</span></td></tr>
+    <tr><td>PECR for B2B email</td><td>Email to corporate subscribers is allowed with a clear opt-out in every message; sole traders and some partnerships need consent</td><td><span class="pill ok">Opt-out line added</span></td></tr>
+    <tr><td>ICO data protection fee</td><td>Payable by a UK controller: £52 (tier 1) or £78 (tier 2) per year for a small organisation</td><td><span class="pill warn">If a UK entity controls data</span></td></tr>
+    <tr><td>International transfers</td><td>Singapore has no UK adequacy decision: use the IDTA or the UK Addendum to the EU SCCs; for US vendors, the UK–US Data Bridge where certified, otherwise IDTA/Addendum; keep a Transfer Risk Assessment</td><td><span class="pill ok">Documented</span> <span class="pill warn">Contracts to sign</span></td></tr>
+    <tr><td>DPIA</td><td>Advisable: systematic profiling of business contacts and AI scoring</td><td><span class="pill warn">To do</span></td></tr>
+    <tr><td>Records of processing (ROPA), breach reporting within 72 hours, data subject rights within one month</td><td>Register, breach plan and in-app tools</td><td><span class="pill ok">Tools and plan live</span> <span class="pill warn">ROPA to write</span></td></tr>
+    <tr><td>UK representative</td><td>Needed only if EvolvWorks has no UK establishment but targets UK individuals</td><td><span class="pill warn">Confirm with counsel</span></td></tr>
+  </table></div>
+  <h3>United States: CCPA/CPRA, CAN-SPAM, state breach laws, TCPA</h3>
+  <div class="tbl"><table>
+    <tr><th>Requirement</th><th>What it means here</th><th>Status</th></tr>
+    <tr><td>CCPA / CPRA</td><td>Applies to businesses above $25M+ revenue (inflation-adjusted) or large volumes of California consumer data. EvolvWorks is likely below the thresholds today, but clients may not be: act as a <b>service provider</b> under contract</td><td><span class="pill ok">DPA has service-provider terms</span></td></tr>
+    <tr><td>Other state privacy laws</td><td>Similar thresholds in Virginia, Colorado, Texas and others; most exempt B2B contact data or apply only above volume limits</td><td><span class="pill ok">Monitor</span></td></tr>
+    <tr><td>CAN-SPAM</td><td>Accurate headers and subject, a postal address and a working opt-out honoured within 10 business days in every commercial email</td><td><span class="pill ok">Opt-out added</span> <span class="pill warn">Add postal address to templates</span></td></tr>
+    <tr><td>State breach notification</td><td>All 50 states: notify affected residents without unreasonable delay, and attorneys general above thresholds</td><td><span class="pill ok">In breach policy</span></td></tr>
+    <tr><td>TCPA</td><td>Applies only if calling or texting US numbers: consent rules and the national Do Not Call list</td><td><span class="pill ok">Not used today</span></td></tr>
+  </table></div>
+  <h3>Singapore: PDPA, Spam Control Act, Do Not Call Registry</h3>
+  <div class="tbl"><table>
+    <tr><th>Requirement</th><th>What it means here</th><th>Status</th></tr>
+    <tr><td>Data Protection Officer</td><td>Appoint a DPO and register the DPO's business contact on ACRA BizFile</td><td><span class="pill warn">To do</span></td></tr>
+    <tr><td>Consent, purpose, notification</td><td>Publicly available data exception covers public business information; notify purposes; honour withdrawal of consent</td><td><span class="pill ok">Policy and suppression list</span></td></tr>
+    <tr><td>Transfer Limitation Obligation</td><td>Personal data leaving Singapore must be protected to a comparable standard by contract or certification</td><td><span class="pill ok">Documented</span> <span class="pill warn">Vendor DPAs to sign</span></td></tr>
+    <tr><td>Breach notification</td><td>Assess within 30 days; notify PDPC within 3 calendar days once a breach is found notifiable (significant harm or 500+ individuals)</td><td><span class="pill ok">In breach policy</span></td></tr>
+    <tr><td>Retention limitation</td><td>Keep data only as long as needed</td><td><span class="pill ok">Automated</span></td></tr>
+    <tr><td>DNC Registry and Spam Control Act</td><td>Check the DNC Registry before calls or SMS to Singapore numbers; email needs an unsubscribe facility</td><td><span class="pill ok">Email opt-out</span> <span class="pill warn">DNC checks before any calling</span></td></tr>
+  </table></div>
+</section>
+
+<section id="documents">
+  <h2>Legal documents</h2>
+  <p>All eight are published inside the dashboard and linked from the sign-in page, the sidebar, RM emails and the public response pages. Sources are in <code>docs/legal/*.md</code> in the repository.</p>
+  <div class="tbl"><table>
+    <tr><th>Document</th><th>Covers</th><th>Live page</th></tr>
+    <tr><td><b>Privacy Policy</b></td><td>Roles, data collected, purposes and lawful bases per market, AI use, sharing, transfers, retention, rights, how to ask</td><td><a href="https://aigtm.onrender.com/legal/privacy" target="_blank" rel="noopener">/legal/privacy</a></td></tr>
+    <tr><td><b>Terms &amp; Conditions</b></td><td>Accounts, acceptable use (incl. anti-spam), AI output and human review, confidentiality, IP, availability, liability, termination, governing law</td><td><a href="https://aigtm.onrender.com/legal/terms" target="_blank" rel="noopener">/legal/terms</a></td></tr>
+    <tr><td><b>Cookie Policy</b></td><td>Every cookie and storage item, purpose, duration, whether consent is needed</td><td><a href="https://aigtm.onrender.com/legal/cookies" target="_blank" rel="noopener">/legal/cookies</a></td></tr>
+    <tr><td><b>Data Processing Agreement</b></td><td>Processor / data intermediary / service-provider terms, 48-hour breach notice to clients, sub-processor notice, audit, deletion, security annex</td><td><a href="https://aigtm.onrender.com/legal/dpa" target="_blank" rel="noopener">/legal/dpa</a></td></tr>
+    <tr><td><b>Data Retention &amp; Deletion</b></td><td>Retention period per data type and how deletion happens</td><td><a href="https://aigtm.onrender.com/legal/retention" target="_blank" rel="noopener">/legal/retention</a></td></tr>
+    <tr><td><b>Data Breach Response</b></td><td>Roles, containment, assessment, notification clocks for ICO, PDPC, US states and clients</td><td><a href="https://aigtm.onrender.com/legal/breach" target="_blank" rel="noopener">/legal/breach</a></td></tr>
+    <tr><td><b>Sub-processors</b></td><td>Render, Anthropic, OpenAI, SendGrid, Google; purpose, data, location, safeguard</td><td><a href="https://aigtm.onrender.com/legal/subprocessors" target="_blank" rel="noopener">/legal/subprocessors</a></td></tr>
+    <tr><td><b>International Transfers</b></td><td>Data map, UK IDTA / Addendum and Data Bridge, PDPA safeguards, Transfer Risk Assessment template</td><td><a href="https://aigtm.onrender.com/legal/transfers" target="_blank" rel="noopener">/legal/transfers</a></td></tr>
+  </table></div>
+  <div class="panel"><h3>Placeholders to fill before go-live</h3>
+    <ul><li>EvolvWorks legal entity name, registered address and company number</li>
+      <li>Privacy contact email, security contact email, legal contact email</li>
+      <li>Governing law and courts (England and Wales or Singapore, per client)</li>
+      <li>UK representative, if counsel confirms one is needed</li>
+      <li>Breach response roles: incident lead, deputy, privacy/legal contact, engineer on call</li></ul>
+    <p class="small">Change the policy version in <code>app/compliance.py</code> after counsel's edits: every user is asked to accept the new version on their next sign-in.</p></div>
+</section>
+
+<section id="implemented">
+  <h2>What is now built into the dashboard</h2>
+  <div class="tbl"><table>
+    <tr><th>Control</th><th>How it works</th><th>Where</th></tr>
+    <tr><td>Legal pages</td><td>All eight documents served as pages with a draft banner and version</td><td><code>/legal/…</code>, links on sign-in, sidebar, emails</td></tr>
+    <tr><td>Terms and Privacy acceptance</td><td>Required once per policy version; stored with a timestamp; new sign-ups must tick both</td><td>Shown after sign-in</td></tr>
+    <tr><td>Cookie consent</td><td>Banner on first visit; theme and market remembered only with "Allow preferences"; choice can be changed any time</td><td>"Cookie preferences" link</td></tr>
+    <tr><td>Your own data</td><td>Download all your personal data as JSON; request account deletion (logged with a 30-day deadline)</td><td>Profile → My data</td></tr>
+    <tr><td>Data subject request register</td><td>Log access, erasure, objection, correction, portability and opt-out requests with deadlines: UK 30 days, Singapore 30, California 45; overdue flagged</td><td>Governance → Privacy &amp; data rights</td></tr>
+    <tr><td>Find, export, stop, erase</td><td>Search contacts by name, email or LinkedIn; export everything held; stop all contact; or erase leads, outreach, activity and brief mentions</td><td>Governance → Privacy &amp; data rights</td></tr>
+    <tr><td>Suppression list</td><td>Opted-out and erased people can't be re-added, manually or by the AI research agent</td><td>Enforced on every contact add</td></tr>
+    <tr><td>Retention automation</td><td>Daily: dismissed signals after 365 days, inactive contacts after 730, email copies after 365, audit log after 730 (all configurable, minimum 30)</td><td>Runs daily; "Run now" button</td></tr>
+    <tr><td>Backups</td><td>Daily SQLite copy on the persistent disk, 14 kept; "Back up now" button</td><td>Governance → Privacy &amp; data rights</td></tr>
+    <tr><td>Admin "Set password"</td><td>Owners and admins can give a member a sign-in password; their other sessions are signed out; refused if the person belongs to a workspace the admin doesn't run</td><td>Governance → Users &amp; roles</td></tr>
+    <tr><td>Password policy</td><td>At least 10 characters with upper and lower case and a number; changing it signs out other devices</td><td>Sign-up, Profile, Set password</td></tr>
+    <tr><td>Sign-in rate limit</td><td>8 failed attempts per email and IP in 15 minutes locks sign-in for that pair</td><td>Server</td></tr>
+    <tr><td>Security headers</td><td>HSTS, nosniff, X-Frame-Options, Referrer-Policy, Permissions-Policy</td><td>Every response</td></tr>
+    <tr><td>Open sign-up closed</td><td><code>AIGTM_ALLOW_SIGNUP=0</code> in render.yaml: people are added by a workspace owner or admin</td><td>Render environment</td></tr>
+    <tr><td>Email compliance</td><td>Opt-out line in every ready-to-use prospect email; privacy link in RM emails and public pages</td><td>Emails and response pages</td></tr>
+  </table></div>
+  <p class="small">Already in place before this work: per-workspace data isolation, roles (owner, admin, analyst, RM, viewer) with RMs seeing only their own items, HTTPS, HTTP-only Secure session cookies, CSRF header check, audit log of approvals, releases, responses and exports, human approval before anything reaches an RM or prospect.</p>
+</section>
+
+<section id="gaps">
+  <h2>Remaining gaps and recommendations</h2>
+  <div class="tbl"><table>
+    <tr><th>Gap</th><th>Recommendation</th><th>Priority</th></tr>
+    <tr><td>No multi-factor sign-in or SSO</td><td>Add TOTP MFA for admins first; SSO (SAML/OIDC) for client RMs when a bank asks</td><td><span class="pill bad">High</span></td></tr>
+    <tr><td>Workspace SMTP password stored in plain text in the database</td><td>Use server environment variables only, or encrypt with a key held outside the database</td><td><span class="pill bad">High</span></td></tr>
+    <tr><td>Backups sit on the same disk as the database</td><td>Copy nightly to an encrypted storage bucket in another region; test a restore every quarter</td><td><span class="pill bad">High</span></td></tr>
+    <tr><td>Vendor DPAs not yet signed</td><td>Accept the Render, Anthropic, OpenAI, Twilio SendGrid and Google Workspace DPAs and file them</td><td><span class="pill bad">High</span></td></tr>
+    <tr><td>DPIA, LIA, ROPA not written</td><td>Write them (templates exist from the ICO); keep them with the legal documents</td><td><span class="pill bad">High</span></td></tr>
+    <tr><td>No uptime or error monitoring; logs only at the host</td><td>Uptime checks and alerting, error tracking, log retention for 90 days</td><td><span class="pill warn">Medium</span></td></tr>
+    <tr><td>SQLite on a single instance</td><td>Move to managed Postgres with point-in-time recovery before scaling past one instance</td><td><span class="pill warn">Medium</span></td></tr>
+    <tr><td>Email response and share links never expire</td><td>Expire response links after 60 days and share links after 30, with re-issue from the dashboard</td><td><span class="pill warn">Medium</span></td></tr>
+    <tr><td>No penetration test yet</td><td>External web application test before onboarding a bank client; retest yearly</td><td><span class="pill warn">Medium</span></td></tr>
+    <tr><td>Staff training</td><td>One-hour privacy and anti-spam training for EvolvWorks staff and RMs; yearly refresher</td><td><span class="pill warn">Medium</span></td></tr>
+    <tr><td>Postal address and Art. 14 wording in outreach</td><td>Add the company postal address (CAN-SPAM) and a short "how we got your details" line to first-touch templates</td><td><span class="pill warn">Medium</span></td></tr>
+  </table></div>
+</section>
+
+<section id="costs">
+  <h2>Costs</h2>
+  <p>Estimates in USD as of November 2026, before tax. Assumptions: £1 ≈ $1.27; development and maintenance at $50–75 per hour; AI at Anthropic's list prices: <b>Claude Opus 5.5 $4 / $20</b> per million input / output tokens (the Platform's default), Sonnet 5.5 $2 / $10, Haiku 5.5 $0.10 / $0.50. Three tiers: <b>Lean MVP</b> (today's set-up, demos and a pilot client), <b>Recommended production</b> (one or two bank clients live), <b>Scale</b> (several clients, more RMs and volume).</p>
+
+  <h3>One-time setup</h3>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th class="n">Lean MVP</th><th class="n">Recommended</th><th class="n">Scale</th></tr>
+    <tr><td>UK counsel: review Privacy, Terms, DPA, transfers</td><td class="n">$4,000</td><td class="n">$6,000</td><td class="n">$8,000</td></tr>
+    <tr><td>Singapore counsel: PDPA, DPO, transfer review</td><td class="n">$3,000</td><td class="n">$4,500</td><td class="n">$6,000</td></tr>
+    <tr><td>US counsel: CCPA applicability, CAN-SPAM, service-provider terms</td><td class="n">$3,000</td><td class="n">$4,500</td><td class="n">$6,000</td></tr>
+    <tr><td>DPIA, LIA and ROPA</td><td class="n">$1,500</td><td class="n">$2,000</td><td class="n">$3,000</td></tr>
+    <tr><td>Remaining technical hardening (MFA, secrets, off-site backups, monitoring, link expiry)</td><td class="n">$2,000</td><td class="n">$3,500</td><td class="n">$5,000</td></tr>
+    <tr><td>Penetration test</td><td class="n">deferred</td><td class="n">$3,000</td><td class="n">$8,000</td></tr>
+    <tr class="total"><td>Total one-time</td><td class="n">$13,500</td><td class="n">$23,500</td><td class="n">$36,000</td></tr>
+  </table></div>
+
+  <h3>Monthly running costs</h3>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th class="n">Lean MVP</th><th class="n">Recommended</th><th class="n">Scale</th></tr>
+    <tr><td>Hosting: Render Starter $7 + 5 GB disk $1.25 / Standard $25 + 10 GB disk $2.50 / Pro-class instances</td><td class="n">$8.25</td><td class="n">$27.50</td><td class="n">$90.00</td></tr>
+    <tr><td>Managed Postgres</td><td class="n">—</td><td class="n">$19.00</td><td class="n">$55.00</td></tr>
+    <tr><td>Off-site encrypted backup storage</td><td class="n">$1.00</td><td class="n">$3.00</td><td class="n">$5.00</td></tr>
+    <tr><td>AI models (Claude; see worked example)</td><td class="n">$50.00</td><td class="n">$110.00</td><td class="n">$300.00</td></tr>
+    <tr><td>Email delivery (SendGrid Essentials; Lean uses an existing mailbox)</td><td class="n">—</td><td class="n">$20.00</td><td class="n">$20.00</td></tr>
+    <tr><td>Domain and DNS</td><td class="n">$2.00</td><td class="n">$2.00</td><td class="n">$2.00</td></tr>
+    <tr><td>Uptime and error monitoring</td><td class="n">free tier</td><td class="n">$25.00</td><td class="n">$50.00</td></tr>
+    <tr><td>Password manager ($4 per user: 3 / 5 / 10 users)</td><td class="n">$12.00</td><td class="n">$20.00</td><td class="n">$40.00</td></tr>
+    <tr><td>Cyber insurance (monthly equivalent)</td><td class="n">$100.00</td><td class="n">$175.00</td><td class="n">$250.00</td></tr>
+    <tr><td>Compliance retainer (regulatory updates, questions)</td><td class="n">ad hoc</td><td class="n">$300.00</td><td class="n">$500.00</td></tr>
+    <tr><td>Maintenance development (8 h × $50 / 12 h × $60 / 16 h × $75)</td><td class="n">$400.00</td><td class="n">$720.00</td><td class="n">$1,200.00</td></tr>
+    <tr class="total"><td>Total per month</td><td class="n">$573</td><td class="n">$1,422</td><td class="n">$2,512</td></tr>
+  </table></div>
+
+  <div class="grid2">
+    <div class="panel"><h3>AI worked example</h3>
+      <p>2,000 AI calls a month, each about 6,000 input and 1,500 output tokens:</p>
+      <ul><li>Input: 12 million tokens × $4 = <b>$48</b></li><li>Output: 3 million tokens × $20 = <b>$60</b></li><li>Total on Opus 5.5: <b>≈ $108 / month</b></li></ul>
+      <p class="small">The same load on Sonnet 5.5 is about $54, and on Haiku 5.5 about $2.70. Prompt caching lowers repeated input further. The Platform currently runs in rule-based mode because the Anthropic account has no credit; AI costs start when credit is added.</p></div>
+    <div class="panel"><h3>Optional data providers (not in the totals)</h3>
+      <ul><li>Apollo: about $49–119 per user per month (verified emails)</li>
+        <li>LinkedIn Sales Navigator: about $99–149 per user per month</li>
+        <li>SerpApi: about $75 per month (wider news search)</li></ul>
+      <p class="small">Each adds a sub-processor: update the Sub-processor list and give clients 30 days' notice.</p></div>
+  </div>
+
+  <h3>Annual operating cost</h3>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th class="n">Lean MVP</th><th class="n">Recommended</th><th class="n">Scale</th></tr>
+    <tr><td>Monthly costs × 12</td><td class="n">$6,879</td><td class="n">$17,058</td><td class="n">$30,144</td></tr>
+    <tr><td>ICO data protection fee (if a UK controller: £52 or £78)</td><td class="n">$66</td><td class="n">$100</td><td class="n">$100</td></tr>
+    <tr><td>Annual legal review of all documents (three markets)</td><td class="n">$2,000</td><td class="n">$3,000</td><td class="n">$5,000</td></tr>
+    <tr><td>Annual penetration test / retest</td><td class="n">—</td><td class="n">$3,000</td><td class="n">$8,000</td></tr>
+    <tr class="total"><td>Total per year</td><td class="n">$8,945</td><td class="n">$23,158</td><td class="n">$43,244</td></tr>
+  </table></div>
+  <p class="small">Year one adds the one-time setup: about $22,400 (Lean), $46,700 (Recommended) or $79,200 (Scale).</p>
+</section>
+
+<section id="maintenance">
+  <h2>Ongoing compliance and maintenance</h2>
+  <div class="grid3">
+    <div class="panel"><h3>Monthly</h3><ul>
+      <li>Check the request register: nothing overdue</li><li>Confirm the daily retention run and backups in the audit log</li>
+      <li>Review members and roles per workspace; remove leavers</li><li>Apply security patches and dependency updates</li>
+      <li>Check opt-outs were honoured and the suppression list is complete</li><li>Review AI usage and cost</li></ul></div>
+    <div class="panel"><h3>Quarterly</h3><ul>
+      <li>Restore a backup into a test environment</li><li>Access review signed off by the workspace owner</li>
+      <li>Sub-processor review: terms, locations, incidents</li><li>Scan for law changes in the UK, US states and Singapore</li>
+      <li>Breach tabletop exercise (30 minutes)</li><li>Check response and share links that should expire</li></ul></div>
+    <div class="panel"><h3>Annually</h3><ul>
+      <li>Counsel reviews all eight documents; bump the policy version</li><li>Penetration test and fixes</li>
+      <li>Refresh DPIA, LIA, ROPA and Transfer Risk Assessments</li><li>Renew ICO fee and cyber insurance</li>
+      <li>Staff privacy and anti-spam training</li><li>Confirm DPO details on BizFile</li></ul></div>
+  </div>
+</section>
+
+<section id="roadmap">
+  <h2>Implementation roadmap</h2>
+  <div class="tbl"><table>
+    <tr><th>Weeks</th><th>Work</th><th>Owner</th><th>Cost type</th></tr>
+    <tr><td>0–1</td><td>Fill placeholders; set <code>AIGTM_ALLOW_SIGNUP=0</code> in Render; appoint the Singapore DPO and register on BizFile; pay the ICO fee if a UK controller</td><td>EvolvWorks ops</td><td>One-time (fee yearly)</td></tr>
+    <tr><td>1–3</td><td>Counsel review in the UK, Singapore and US; finalise Privacy, Terms, Cookie Policy and DPA</td><td>Counsel, EvolvWorks ops</td><td>One-time</td></tr>
+    <tr><td>2–4</td><td>Write the DPIA, LIA, ROPA and Transfer Risk Assessments</td><td>EvolvWorks ops, counsel</td><td>One-time</td></tr>
+    <tr><td>2–6</td><td>Hardening: admin MFA, SMTP secret out of the database, off-site backups, monitoring, link expiry, postal address in templates</td><td>Engineering</td><td>One-time, then monthly hosting</td></tr>
+    <tr><td>4–6</td><td>Accept and file vendor DPAs (Render, Anthropic, OpenAI, SendGrid, Google); sign the DPA with each client</td><td>EvolvWorks ops, client</td><td>None</td></tr>
+    <tr><td>6–8</td><td>Penetration test and fixes</td><td>External tester, engineering</td><td>One-time, then yearly</td></tr>
+    <tr><td>8–10</td><td>Staff and RM training; breach tabletop; test a request end to end (export, erase, suppression)</td><td>EvolvWorks ops, client</td><td>Recurring yearly</td></tr>
+    <tr><td>10–12</td><td>Publish final documents as a new version (users re-accept); move to the production tier; client go-live sign-off</td><td>All</td><td>Monthly running cost begins</td></tr>
+  </table></div>
+</section>
+
+<footer>
+  Prepared by EvolvWorks with Claude, 27 November 2026. This plan and the linked documents are drafts for review by qualified legal counsel in each jurisdiction and are not legal advice. Prices are estimates and should be confirmed with each provider.
+</footer>
+</div>
