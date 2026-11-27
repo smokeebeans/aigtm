@@ -499,7 +499,9 @@ PAGES.signals = async () => {
       </div>
       <div class="small muted" style="margin-top:8px">ⓘ Showing <b>${items.length}</b> of ${base.length}. ${explain}${f.type || f.strength || f.conf || f.q ? ` · <a href="#" data-act="clearsigfilters">Clear filters</a>` : ""}</div></div>` +
     (run ? scanRunPanel(run, f) : "") +
-    (items.length ? items.map(signalCard).join("") : emptyCard("No signals match", f.status === "pinned" ? "Pin (☆) the signals you want to keep at the top." : f.scope === "latest" ? "The latest scan found nothing matching. Show all results or change the filters." : "Change the filters, or run a live scan to find new signals.", can("write") ? `<button class="btn primary" data-act="scan">Scan now</button>` : ""));
+    (items.length ? items.map(signalCard).join("") : emptyCard("No signals match these filters",
+      "Filters only narrow the signals already found; they never start a scan. Try another option or clear the filters.",
+      `<button class="btn primary" data-act="clearsigfilters">Clear filters</button>${f.scope === "latest" ? ` <button class="btn" data-act="scanscope" data-v="all">Show all results</button>` : ""}`));
 };
 function scanRunPanel(run, f) {
   const done = run.status === "done";
