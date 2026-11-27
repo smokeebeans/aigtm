@@ -261,7 +261,7 @@ def run_scan(tenant_id, user=None, progress=None, query_override=None):
     tenant = db.get_tenant(tenant_id)
     cfg = tenant["config"]
     s = cfg["signals"]
-    flt = scan_filter(cfg)
+    flt = {"types": [], "strengths": [], "confidence": []}  # scans look for all signals; the page filters are view filters only
     steps, started = [], time.time()
     run, _ = db.put(tenant_id, "scan_run", {"started_at": started, "filter": flt, "filter_label": filter_label(flt),
                                             "query_override": query_override, "by": (user or {}).get("email", "scheduler"), "steps": []}, status="running")
