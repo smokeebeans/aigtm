@@ -481,7 +481,16 @@ PAGES.signals = async () => {
   let items = base.filter((s) => (!f.type || s.type === f.type) && (!f.strength || s.strength === f.strength) && (!f.conf || (s.confidence || {}).class === f.conf));
   if (f.q) items = items.filter((s) => JSON.stringify(s).toLowerCase().includes(f.q.toLowerCase()));
   items.sort((a, b) => (b.pinned - a.pinned) || ((b.published_at || 0) - (a.published_at || 0)));
+  // If nothing matches all filters, show the closest signals and say which filters each one meets.
+  const nearest = items.length ? [] : base.map((s) => {
+    const checks = [[f.strength, s.strength === f.strength, f.strength], [f.type, s.type === f.type, (sc.types.find((x) => x.key === f.type) || {}).label],
+      [f.conf, (s.confidence || {}).class === f.conf, f.conf], [f.q, f.q && JSON.stringify(s).toLowerCase().includes(f.q.toLowerCase()), "“" + f.q + "”"]].filter((c) => c[0]);
+    return { s, hits: checks.filter((c) => c[1]).map((c) => c[2]), miss: checks.filter((c) => !c[1]).map((c) => c[2]) };
+  }).filter((x) => x.hits.length).sort((a, b) => b.hits.length - a.hits.length || (b.s.published_at || 0) - (a.s.published_at || 0)).slice(0, 10);
   // Counts per option come from the signals in view (status/scope), so each number is what that option alone would show.
+  const others = (skip) => base.filter((s) => (skip === "type" || !f.type || s.type === f.type) && (skip === "strength" || !f.strength || s.strength === f.strength)
+    && (skip === "conf" || !f.conf || (s.confidence || {}).class === f.conf));
+  const nIn = (skip) => (test) => others(skip).filter(test).length;
   const n = (test) => base.filter(test).length;
   const opt = (val, cur, label, info, cnt) => `<option value="${esc(val)}" ${cur === val ? "selected" : ""} ${cnt === 0 && cur !== val ? "disabled" : ""}>${esc(label)} (${cnt})${info ? " · " + esc(info) : cnt === 0 ? " · none yet" : ""}</option>`;
   const lbl = (t) => (sc.types.find((x) => x.key === t) || {}).label || t;
@@ -492,14 +501,14 @@ PAGES.signals = async () => {
     `<div class="card" style="margin-bottom:12px">
       <div class="row" style="flex-wrap:wrap">
         <input id="f_q" placeholder="Search signals, companies, publishers" value="${esc(f.q)}" style="flex:2;min-width:200px">
-        <select id="f_strength" style="flex:1;min-width:150px" title="Strength: how specific the event is">${opt("", f.strength, "All strengths", "", n(() => true))}${sc.strengths.map((x) => opt(x, f.strength, x, STRENGTH_INFO[x], n((s) => s.strength === x))).join("")}</select>
-        <select id="f_type" style="flex:1;min-width:150px" title="Signal type: what kind of event it is">${opt("", f.type, "All signal types", "", n(() => true))}${sc.types.map((t) => opt(t.key, f.type, t.label, TYPE_INFO[t.key], n((s) => s.type === t.key))).join("")}</select>
-        <select id="f_conf" style="flex:1;min-width:150px" title="Confidence: how well the evidence supports it">${opt("", f.conf, "All confidence", "", n(() => true))}${sc.confidence_classes.map((c) => opt(c, f.conf, c, CONF_INFO[c], n((s) => (s.confidence || {}).class === c))).join("")}</select>
+        <select id="f_strength" style="flex:1;min-width:150px" title="Strength: how specific the event is">${opt("", f.strength, "All strengths", "", nIn("strength")(() => true))}${sc.strengths.map((x) => opt(x, f.strength, x, STRENGTH_INFO[x], nIn("strength")((s) => s.strength === x))).join("")}</select>
+        <select id="f_type" style="flex:1;min-width:150px" title="Signal type: what kind of event it is">${opt("", f.type, "All signal types", "", nIn("type")(() => true))}${sc.types.map((t) => opt(t.key, f.type, t.label, TYPE_INFO[t.key], nIn("type")((s) => s.type === t.key))).join("")}</select>
+        <select id="f_conf" style="flex:1;min-width:150px" title="Confidence: how well the evidence supports it">${opt("", f.conf, "All confidence", "", nIn("conf")(() => true))}${sc.confidence_classes.map((c) => opt(c, f.conf, c, CONF_INFO[c], nIn("conf")((s) => (s.confidence || {}).class === c))).join("")}</select>
         <select id="f_status" style="flex:1;min-width:130px" title="Status: where it is in the workflow">${[["active", "Not dismissed"], ["pinned", "★ Pinned"], ["", "All"], ["new", "New"], ["reviewed", "Reviewed"], ["promoted", "Has opportunity"], ["dismissed", "Dismissed"]].map(([v, l]) => opt(v, f.status, l, STATUS_INFO[v], (v === "pinned" ? everything.filter((s) => s.pinned && s.status !== "dismissed") : v === "active" ? everything.filter((s) => s.status !== "dismissed") : v ? everything.filter((s) => s.status === v) : everything).length)).join("")}</select>
       </div>
       <div class="small muted" style="margin-top:8px">ⓘ Showing <b>${items.length}</b> of ${base.length}. ${explain}${f.type || f.strength || f.conf || f.q ? ` · <a href="#" data-act="clearsigfilters">Clear filters</a>` : ""}</div></div>` +
     (run ? scanRunPanel(run, f) : "") +
-    (items.length ? items.map(signalCard).join("") : emptyCard("No signals match these filters",
+    (items.length ? items.map(signalCard).join("") : nearest.length ? `<div class="banner info">No signal matches every filter you chose. Showing the <b>${nearest.length}</b> closest signals, matching as many of your filters as possible: each card says which ones it meets.</div>` + nearest.map((x) => `<div class="small" style="margin:0 0 4px 4px">Matches: <b>${esc(x.hits.join(", ") || "none of the filters")}</b>${x.miss.length ? ` · not: ${esc(x.miss.join(", "))}` : ""}</div>` + signalCard(x.s)).join("") : emptyCard("No signals match these filters",
       "Filters only narrow the signals already found; they never start a scan. Try another option or clear the filters.",
       `<button class="btn primary" data-act="clearsigfilters">Clear filters</button>${f.scope === "latest" ? ` <button class="btn" data-act="scanscope" data-v="all">Show all results</button>` : ""}`));
 };
