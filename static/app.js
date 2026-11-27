@@ -483,7 +483,7 @@ PAGES.signals = async () => {
   items.sort((a, b) => (b.pinned - a.pinned) || ((b.published_at || 0) - (a.published_at || 0)));
   // Counts per option come from the signals in view (status/scope), so each number is what that option alone would show.
   const n = (test) => base.filter(test).length;
-  const opt = (val, cur, label, info, cnt) => `<option value="${esc(val)}" ${cur === val ? "selected" : ""}>${esc(label)} (${cnt})${info ? " · " + esc(info) : ""}</option>`;
+  const opt = (val, cur, label, info, cnt) => `<option value="${esc(val)}" ${cur === val ? "selected" : ""} ${cnt === 0 && cur !== val ? "disabled" : ""}>${esc(label)} (${cnt})${info ? " · " + esc(info) : cnt === 0 ? " · none yet" : ""}</option>`;
   const lbl = (t) => (sc.types.find((x) => x.key === t) || {}).label || t;
   const explain = [f.strength ? `<b>${esc(f.strength)}</b>: ${esc(STRENGTH_INFO[f.strength])}` : "", f.type ? `<b>${esc(lbl(f.type))}</b>: ${esc(TYPE_INFO[f.type] || "")}` : "",
     f.conf ? `<b>${esc(f.conf)}</b>: ${esc(CONF_INFO[f.conf])}` : "", `<b>Status</b>: ${esc(STATUS_INFO[f.status] || f.status)}`].filter(Boolean).join(" · ");
@@ -513,7 +513,7 @@ function scanRunPanel(run, f) {
 }
 AFTER.signals = () => {
   const f = S.filters.signals;
-  const bind = (id, k) => { const el = document.getElementById(id); el.onchange = () => { f[k] = el.value; render(); }; };
+  const bind = (id, k) => { const el = document.getElementById(id); el.onchange = () => { f[k] = el.value; f.scope = "all"; render(); }; };
   bind("f_type", "type"); bind("f_conf", "conf"); bind("f_status", "status"); bind("f_strength", "strength");
   const q = document.getElementById("f_q");
   q.onkeydown = (e) => { if (e.key === "Enter") { f.q = q.value; render(); } };
@@ -1215,7 +1215,7 @@ const ACT = {
   logout: () => guard(async () => { await post("/api/auth/logout"); S.me = null; root.innerHTML = ""; renderAuth(); }),
   menu: () => document.getElementById("side").classList.toggle("open"),
   theme: () => toggleTheme(),
-  scan: () => startJob(post("/api/scan"), "Live scan", (r) => { const f = S.filters.signals || (S.filters.signals = { q: "", type: "", strength: "", conf: "", status: "active" }); f.scope = "latest"; f.q = "";
+  scan: () => startJob(post("/api/scan"), "Live scan", (r) => { const f = S.filters.signals || (S.filters.signals = { q: "", type: "", strength: "", conf: "", status: "active" }); f.q = "";
     toast(`Scan complete: ${r.new_signals} new signals, ${r.opportunities} opportunities, ${r.briefs || 0} briefs for approval`); if (location.hash.startsWith("#/signals")) render(); else location.hash = "#/signals"; }),
   clearsigfilters: () => { Object.assign(S.filters.signals, { type: "", strength: "", conf: "", q: "" }); render(); },
   scanscope: (el) => { S.filters.signals.scope = el.dataset.v; render(); },
