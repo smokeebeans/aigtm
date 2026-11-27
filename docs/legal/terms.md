@@ -20,7 +20,9 @@ You must not: (a) upload sensitive personal data, customer account data or confi
 ## 4. Client data and confidentiality
 - Data your organisation adds remains yours. We process it under the Data Processing Agreement.
 - Each party keeps the other's confidential information confidential and uses it only for the services.
-- Shared preview links and email response links are unguessable but not password protected: forward them only to people entitled to see the content.
+- **Access is not transferable.** Access to the Platform, and to its signals, sources, intelligence, scores, contacts and outputs, must not be shared with, shown to or forwarded to any other company or person without the prior written consent of the client whose workspace it is. This includes sign-in details, screenshots, exports, forwarded emails and shared links.
+- EvolvWorks will not share one client's intelligence, signal selection or research with any other client or third party without that client's prior written consent.
+- Shared preview links and email response links are unguessable but not password protected: forward them only to people the client has authorised to see the content.
 
 ## 5. Intellectual property
 EvolvWorks owns the Platform, its software and methods. Your organisation owns its data and the deliverables specified in its services agreement. Third-party content (news articles, websites) belongs to its owners; the Platform links to it and stores short descriptive summaries only.
