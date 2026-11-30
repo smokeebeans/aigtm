@@ -941,7 +941,7 @@ def prepare_dispatch(tenant, user, rm_user_id, base_url, country=None, brief_ids
     subject = "%d validated opportunit%s for you: %s" % (len(items), "y" if len(items) == 1 else "ies", (tenant["config"].get("company") or {}).get("name") or tenant["name"])
     d, _ = db.put(tenant["id"], "dispatch", {"rm_user_id": rm_user_id, "rm_email": rm["email"], "rm_name": rm["name"], "subject": subject, "html": html_body,
                                              "brief_ids": [b["id"] for b in items], "accounts": [b.get("account_name") for b in items], "token": token,
-                                             "view_url": view_url, "prepared_by": user["email"], "events": [{"at": time.time(), "event": "prepared", "by": user["email"], "note": ""}],
+                                             "view_url": view_url, "link_issued_at": time.time(), "prepared_by": user["email"], "events": [{"at": time.time(), "event": "prepared", "by": user["email"], "note": ""}],
                                              "views": 0}, status="prepared")
     db.audit(tenant["id"], user, "dispatch_prepared", "dispatch", d["id"], {"rm": rm["email"], "items": len(items)})
     return d
@@ -982,6 +982,30 @@ def dispatch_delivery(tenant, user, dispatch_id, outcome, note=""):
     db.update(tid, d["id"], patch, status=outcome)
     db.audit(tid, user, "dispatch_" + outcome, "dispatch", d["id"], {"note": note})
     return db.get(tid, d["id"])
+
+
+# Shared links (email response, dispatch view, newsletter share) expire and can be withdrawn.
+LINK_DAYS = 30
+
+
+def link_state(rec, issued_key):
+    """None if the link can be used; otherwise 'withdrawn' or 'expired'."""
+    if not rec:
+        return None
+    if rec.get("link_revoked_at"):
+        return "withdrawn"
+    issued = rec.get(issued_key)
+    if issued and time.time() - float(issued) > LINK_DAYS * 86400:
+        return "expired"
+    return None
+
+
+def revoke_link(tenant, user, kind, rid):
+    rec = db.get(tenant["id"], rid, kind)
+    if not rec:
+        raise ValueError("Not found")
+    db.update(tenant["id"], rid, {"link_revoked_at": time.time()})
+    db.audit(tenant["id"], user, "link_withdrawn", kind, rid, {})
 
 
 def find_dispatch(token):

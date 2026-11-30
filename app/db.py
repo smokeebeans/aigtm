@@ -126,6 +126,11 @@ SCHEMA = [
 def init():
     for s in SCHEMA:
         execute(s)
+    # Idle-timeout column for databases created before it existed (errors if already present).
+    try:
+        execute("ALTER TABLE sessions ADD COLUMN last_seen REAL")
+    except Exception:
+        pass
 
 
 # ---------- tenants ----------

@@ -1262,7 +1262,7 @@ const ACT = {
     <form id="msf" class="stack"><div><label>Source URL</label><input name="url" required placeholder="https://…"></div><div><label>Organisation it is about</label><input name="company"></div>
     <div class="grid g2"><div><label>Signal type</label><select name="type">${["funding", "leadership", "expansion", "hiring", "technology", "product", "mna", "regulatory", "initiative", "vendor_change"].map((t) => `<option>${t}</option>`).join("")}</select></div>
     <div><label>Strength</label><select name="strength"><option>Strong</option><option selected>Medium</option><option>Weak</option></select></div></div>
-    <div class="row"><button class="btn primary">Fetch and add</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+    <div class="row"><button class="btn primary">Fetch and add</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
     (m) => { m.querySelector("#msf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/signals/manual", Object.fromEntries(new FormData(e.target))); closeModal(); toast("Signal added"); render(); }); }; }),
   validateconf: (el) => guard(async () => { await post(`/api/accounts/${el.dataset.id}/confidence/validate`, { validated: true }); toast("Validated"); render(); }),
   newlist: () => guard(async () => { const name = prompt("List or research project name:"); if (name) { await post("/api/lists", { name }); toast("List created"); render(); } }),
@@ -1270,7 +1270,7 @@ const ACT = {
     const lists = await records("list");
     modal(`<h2>Add account</h2><form id="maf" class="stack"><div><label>Company name</label><input name="name" required></div><div><label>Official website</label><input name="website" placeholder="https://"></div>
       <div><label>Industry (optional)</label><input name="industry"></div><div><label>Add to list</label><select name="list_id"><option value="">None</option>${lists.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join("")}</select></div>
-      <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
       (m) => { m.querySelector("#maf").onsubmit = (e) => { e.preventDefault(); guard(async () => { const a = await post("/api/accounts", Object.fromEntries(new FormData(e.target))); closeModal(); location.hash = "#/account/" + a.id; }); }; });
   }),
   editaccount: async () => {
@@ -1282,7 +1282,7 @@ const ACT = {
       <div><label>Owner</label><input name="owner" value="${esc(a.owner || "")}"></div>
       <div><label>Lists</label>${lists.map((l) => `<label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" name="list" value="${l.id}" ${(a.lists || []).includes(l.id) ? "checked" : ""}> ${esc(l.name)}</label>`).join("") || '<span class="small faint">No lists yet</span>'}</div>
       <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" name="excluded" ${a.excluded ? "checked" : ""}> Exclude from targeting</label>
-      <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
       (m) => { m.querySelector("#mef").onsubmit = (e) => { e.preventDefault(); const fd = new FormData(e.target);
         guard(async () => { await patch(`/api/records/account/${a.id}`, { name: fd.get("name"), website: fd.get("website"), owner: fd.get("owner"), rm_user_id: fd.get("rm_user_id"), country: fd.get("country"), lists: fd.getAll("list"), excluded: !!fd.get("excluded"), excluded_reason: fd.get("excluded") ? "Excluded by " + S.me.user.email : "" }); closeModal(); render(); }); }; });
   },
@@ -1291,7 +1291,7 @@ const ACT = {
     modal(`<h2>Account ecosystem</h2><p class="small muted">Who is involved: end company, site, operator, procurement path, incumbent. Mark verified only with a source.</p><form id="meco">${(a.ecosystem || []).map((e, i) => `<div class="grid" style="grid-template-columns:1fr 1fr 1fr 70px;gap:6px;align-items:end">
       <div class="field"><label>${esc(e.role)}</label><input name="v${i}" value="${esc(e.value)}"></div><div class="field"><label>Source URL</label><input name="s${i}" value="${esc(e.source_url)}"></div><div class="field"><label>&nbsp;</label><span class="small faint">${esc(e.role)}</span></div>
       <div class="field"><label>Verified</label><input type="checkbox" style="width:auto" name="c${i}" ${e.verified ? "checked" : ""}></div></div>`).join("")}
-      <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
       (m) => { m.querySelector("#meco").onsubmit = (ev) => { ev.preventDefault(); const fd = new FormData(ev.target);
         const eco = a.ecosystem.map((e, i) => ({ role: e.role, value: fd.get("v" + i), source_url: fd.get("s" + i), verified: !!fd.get("c" + i) && String(fd.get("s" + i)).startsWith("http") }));
         guard(async () => { await patch(`/api/records/account/${a.id}`, { ecosystem: eco }); closeModal(); render(); }); }; });
@@ -1305,7 +1305,7 @@ const ACT = {
     <div><label>Region (for channel rules)</label><input name="region"></div>
     <div><label>Business email (public or licensed)</label><input name="email"></div><div><label>Profile URL</label><input name="profile_url"></div></div>
     <div><label>Source URL</label><input name="source_url" required placeholder="https://"></div><div><label>Lawful basis / consent note</label><input name="lawful_basis"></div>
-    <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+    <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
     (m) => { m.querySelector("#mcf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/contacts", Object.assign(Object.fromEntries(new FormData(e.target)), { account_id: el.dataset.id })); closeModal(); render(); }); }; }),
   verifycontact: (el) => guard(async () => {
     const v = el.dataset.v === "1";
@@ -1327,7 +1327,7 @@ const ACT = {
       <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" required> The recommended approach and questions are accurate</label>
       <div><label>Verification note (recorded in the audit log)</label><textarea name="verification_note" rows="2" required placeholder="e.g. Checked IIFL Finance articles and Blackstone quotes on 21 Nov"></textarea></div>
       <div><label>Relationship manager</label><select name="rm_user_id" required>${mem.map((m) => `<option value="${m.id}">${esc(m.name || m.email)} · ${esc(m.email)}</option>`).join("")}</select></div>
-      <div class="row"><button class="btn primary">Verify and send</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      <div class="row"><button class="btn primary">Verify and send</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
       (m) => { m.querySelector("#mhf").onsubmit = (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target));
         guard(async () => { const r = await post(`/api/handovers/${el.dataset.id}/email`, b); closeModal();
           const x = r.results[0]; toast(x ? (x.sent ? `Emailed to ${x.rm}` : `Released to ${x.rm}'s RM inbox (${x.error || "email not configured"})`) : "Released");
@@ -1370,7 +1370,7 @@ const ACT = {
       ${v === "rejected" ? `<div><label>Why reject it?</label><select name="reason" required>${Object.entries(S.cache.rejectReasons || {}).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select>
         <div class="hint">“Information is incorrect” flags the sources and lowers the account's confidence.</div></div>` : ""}
       <div><label>Note (optional${v === "actioned" ? "; required only for “Accepted (see note)”" : ""})</label><textarea name="note" rows="2"></textarea></div>
-      <div class="row"><button class="btn primary">Confirm</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      <div class="row"><button class="btn primary">Confirm</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
       (m) => { m.querySelector("#mrf").onsubmit = (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target)); b.action = v;
         guard(async () => { const r = await post(`/api/briefs/${id}/respond`, b); closeModal();
           toast(v === "actioned" ? (b.outreach === "evolvworks" ? "Accepted. EvolvWorks will run the outreach; it is now in the Outreach queue." : "Accepted. Recorded that you are doing the outreach.") : `Recorded: ${ACT_LABEL[v]}.`);
@@ -1381,7 +1381,7 @@ const ACT = {
   sharepreview: (el) => guard(async () => {
     const r = await post("/api/newsletters/share", { style: el.dataset.v, country: S.country || null });
     try { await navigator.clipboard.writeText(r.url); } catch (e) { /* clipboard blocked */ }
-    modal(`<h2>Preview link ready</h2><p class="small muted">Anyone with this link can view this frozen copy of the email (read-only; the buttons lead to the RM inbox). Withdraw it by deleting the shared newsletter in Governance → Audit if needed.</p><input value="${esc(r.url)}" onclick="this.select()"><div class="row" style="margin-top:10px"><a class="btn primary" href="${esc(r.url)}" target="_blank" rel="noopener">Open</a><button class="btn" onclick="closeModal()">Close</button></div>`);
+    modal(`<h2>Preview link ready</h2><p class="small muted">Anyone with this link can view this frozen copy of the email (read-only; the buttons lead to the RM inbox). Withdraw it by deleting the shared newsletter in Governance → Audit if needed.</p><input value="${esc(r.url)}" data-select="1"><div class="row" style="margin-top:10px"><a class="btn primary" href="${esc(r.url)}" target="_blank" rel="noopener">Open</a><button class="btn" data-close="1">Close</button></div>`);
   }),
   checklinks: (el) => guard(async () => { el.disabled = true; el.textContent = "Checking…"; const b = await post(`/api/briefs/${el.dataset.id}/check-links`); toast(b.links_broken ? `${b.links_broken} broken link(s) found` : "All links open"); render(); }),
   withhold: (el) => guard(async () => { const note = prompt("Why should this NOT go to the RM? (kept for the record)"); if (!note) return; await post(`/api/briefs/${el.dataset.id}/withhold`, { note }); toast("Held back: not pushed to the RM"); render(); }),
@@ -1394,7 +1394,7 @@ const ACT = {
       <label class="row small" style="font-weight:500"><input type="checkbox" style="width:auto" required> The recommended approach and questions are accurate</label>
       <div><label>Verification note (recorded in the audit log)</label><textarea name="verification_note" rows="2" required placeholder="e.g. Checked IIFL Finance articles and Blackstone quotes on 21 Nov"></textarea></div>
       <div><label>Relationship manager</label><select name="rm_user_id" required>${mem.map((m) => `<option value="${m.id}">${esc(m.name || m.email)} · ${esc(m.email)}</option>`).join("")}</select></div>
-      <div class="row"><button class="btn primary">Verify and send</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      <div class="row"><button class="btn primary">Verify and send</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
       (m) => { m.querySelector("#mhf").onsubmit = (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target));
         guard(async () => { const r = await post(`/api/handovers/${el.dataset.id}/email`, b); closeModal();
           const x = r.results[0]; toast(x ? (x.sent ? `Emailed to ${x.rm}` : `Released to ${x.rm}'s RM inbox (${x.error || "email not configured"})`) : "Released");
@@ -1432,7 +1432,7 @@ const ACT = {
       ${v === "rejected" ? `<div><label>Why are you rejecting it?</label><select name="reason" required>${Object.entries(S.cache.rejectReasons || {}).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select>
         <div class="hint">“Information is incorrect” flags the sources as conflicting and lowers the account's confidence.</div></div>` : ""}
       <div><label>Note ${v === "rejected" ? "(what was wrong?)" : "(optional)"}</label><textarea name="note" rows="3"></textarea></div>
-      <div class="row"><button class="btn primary">Confirm</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      <div class="row"><button class="btn primary">Confirm</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
       (m) => { m.querySelector("#mrf").onsubmit = (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target)); b.action = v;
         guard(async () => { await post(`/api/briefs/${id}/respond`, b); closeModal(); toast(`Recorded: ${ACT_LABEL[v]}. Lead and tracker updated.`); render(); }); }; });
   },
@@ -1444,7 +1444,7 @@ const ACT = {
     <div><label>Sign-in email</label><input name="email" type="email" value="${esc(S.me.user.email)}"></div>
     <div><label>New password (optional)</label><input name="new_password" type="password" autocomplete="new-password" minlength="10"><div class="hint">At least 10 characters, upper and lower case and a number. Other devices are signed out.</div></div>
     <div><label>Current password (required to save)</label><input name="password" type="password" autocomplete="current-password" required></div>
-    <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>
+    <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>
     <div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px"><b>My data</b><p class="small muted" style="margin:4px 0 8px">Download a copy of your personal data, or ask for your account to be deleted (handled by the workspace admin within 30 days). <a href="/legal/privacy" target="_blank" rel="noopener">Privacy Policy</a></p>
       <div class="row"><a class="btn sm" href="/api/me/export" download>Download my data (JSON)</a><button type="button" class="btn sm bad" data-act="deleteme">Request account deletion</button></div></div>`,
     (m) => { m.querySelector("#mpf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/me", Object.fromEntries(new FormData(e.target))); closeModal(); S.me = await api("/api/me"); toast("Profile saved"); render(); }); }; }),
@@ -1458,7 +1458,7 @@ const ACT = {
       <input type="hidden" name="opportunity_id" value="${esc(el.dataset.opp || "")}">
       <div class="grid g2"><div><label>Industry</label><input name="industry"></div><div><label>Persona</label><input name="persona" placeholder="e.g. Head of Operations"></div></div>
       <div><label>Brief</label><textarea name="brief" rows="3" placeholder="Angle, tone, length, call to action"></textarea></div>
-      <div class="row"><button class="btn primary">Generate</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      <div class="row"><button class="btn primary">Generate</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
       (m) => { m.querySelector("#mgf").onsubmit = (e) => { e.preventDefault(); const b = Object.fromEntries(new FormData(e.target)); closeModal(); startJob(post("/api/content/generate", b), "Generating content", () => { location.hash = "#/content"; render(); }); }; });
   }),
   approvecontent: (el) => guard(async () => { await patch(`/api/records/content/${el.dataset.id}`, { status: "approved" }); render(); }),
@@ -1466,13 +1466,13 @@ const ACT = {
   openlead: (el) => guard(async () => {
     const [l, acts] = await Promise.all([api(`/api/records/lead/${el.dataset.id}`), records("activity", { parent_id: el.dataset.id })]);
     const stages = ["New", "Engaged", "Qualified", "Sales-ready", "Nurture", "Disqualified"];
-    modal(`<div class="row between"><h2 style="margin:0">${esc(l.contact_name)}</h2>${stagePill(l.status)}</div><div class="small muted">${esc(l.contact_title || "")} · <a href="#/account/${l.account_id}" onclick="closeModal()">${esc(l.account_name)}</a> · ${tierPill(l.tier)} score ${l.icp_score ?? "—"}</div>
+    modal(`<div class="row between"><h2 style="margin:0">${esc(l.contact_name)}</h2>${stagePill(l.status)}</div><div class="small muted">${esc(l.contact_title || "")} · <a href="#/account/${l.account_id}" data-close="1">${esc(l.account_name)}</a> · ${tierPill(l.tier)} score ${l.icp_score ?? "—"}</div>
       <div class="grid g2 small" style="margin:12px 0"><div><b>Opportunity source:</b> ${esc(l.opportunity_source || "—")}</div><div><b>Outreach:</b> ${esc(l.outreach_status)} · <b>Response:</b> ${esc(l.response_status)}</div>
       <div><b>Engagement:</b> ${esc(l.engagement || "—")} ${l.last_engagement_at ? "(" + ago(l.last_engagement_at) + ")" : ""}</div><div><b>Qualification:</b> ${esc(l.qualification)} · <b>Conversion:</b> ${esc(l.conversion_stage)}</div></div>
       <form id="mlf" class="stack"><div class="grid g3"><div><label>Stage</label><select name="stage">${stages.map((s) => `<option ${l.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
         <div><label>Owner</label><input name="owner" value="${esc(l.owner || "")}"></div><div><label>Follow-up date</label><input type="date" name="follow_up_date" value="${esc(l.follow_up_date || "")}"></div></div>
         <div><label>Note (logged to history)</label><input name="note" placeholder="e.g. Call booked for Tuesday"></div>
-        <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" onclick="closeModal()">Close</button></div></form>
+        <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" data-close="1">Close</button></div></form>
       <h3 style="margin-top:14px">Activity history</h3><div class="small">${acts.sort((a, b) => b.at - a.at).map((a) => `<div style="padding:4px 0;border-bottom:1px solid var(--line)">${new Date(a.at * 1000).toLocaleString()} · ${P("line", a.type)} ${esc(a.note)} <span class="faint">${esc(a.by)}</span></div>`).join("") || "None"}</div>`,
       (m) => { m.querySelector("#mlf").onsubmit = (e) => { e.preventDefault(); const fd = Object.fromEntries(new FormData(e.target));
         guard(async () => {
@@ -1486,7 +1486,7 @@ const ACT = {
   addmember: () => modal(`<h2>Add a user to this workspace</h2><form id="mmf" class="stack"><div><label>Email</label><input name="email" type="email" required></div><div><label>Name</label><input name="name"></div>
     <div><label>Role</label><select name="role">${["viewer", "sales", "analyst", "admin", "owner"].map((r) => `<option>${r}</option>`).join("")}</select></div>
     <div><label>Initial password (only for new users; share it privately). Leave blank for an RM who works from email only.</label><input name="password" type="password" autocomplete="new-password" minlength="8"></div>
-    <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+    <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
     (m) => { m.querySelector("#mmf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/members", Object.fromEntries(new FormData(e.target))); closeModal(); toast("User added"); render(); }); }; }),
   renamemember: (el) => guard(async () => { const name = prompt("Name to show (for RMs, first name only):", el.dataset.n || ""); if (!name) return; await api(`/api/members/${el.dataset.id}`, { method: "PATCH", body: { name } }); toast("Renamed"); render(); }),
   rmmember: (el) => guard(async () => { if (confirm("Remove this user from the workspace?")) { await api(`/api/members/${el.dataset.id}`, { method: "DELETE" }); render(); } }),
@@ -1536,7 +1536,7 @@ const ACT = {
       <div><label>Type</label><select name="type">${Object.entries({ access: "Access / copy of data", erasure: "Erasure", objection: "Objection / stop contacting", correction: "Correction", portability: "Portability", opt_out: "Opt out of sale/sharing (CCPA)" }).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></div>
       <div><label>Jurisdiction (sets the deadline)</label><select name="jurisdiction"><option>UK</option><option>Singapore</option><option>California / US</option><option>Other</option></select></div>
       <div><label>Notes (how it arrived, identity check)</label><textarea name="note" rows="2"></textarea></div>
-      <div class="row"><button class="btn primary">Log request</button><button type="button" class="btn" onclick="closeModal()">Cancel</button></div></form>`,
+      <div class="row"><button class="btn primary">Log request</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
     (m) => { m.querySelector("#mdf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/privacy/dsr", Object.fromEntries(new FormData(e.target))); closeModal(); toast("Request logged with its deadline"); render(); }); }; }),
   closedsr: (el) => guard(async () => { const o = prompt("Outcome (e.g. 'Data exported and sent', 'Erased', 'Identity not verified'):", "Completed"); if (!o) return; await post(`/api/privacy/dsr/${el.dataset.id}/close`, { outcome: o }); toast("Closed"); render(); }),
   pvsearch: () => guard(async () => {
@@ -1579,3 +1579,12 @@ document.addEventListener("change", (e) => {
 });
 window.closeModal = closeModal;
 boot();
+
+// Delegated handlers (replaces inline onclick attributes so the Content-Security-Policy can forbid inline scripts).
+document.addEventListener("click", (e) => {
+  const t = e.target && e.target.closest ? e.target : null;
+  if (!t) return;
+  if (t.closest("[data-close]")) closeModal();
+  const sel = t.closest("[data-select]");
+  if (sel && sel.select) sel.select();
+});

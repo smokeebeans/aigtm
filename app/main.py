@@ -53,8 +53,15 @@ async def security_headers(request: Request, call_next):
     h.setdefault("X-Content-Type-Options", "nosniff")
     h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-    if not request.url.path.startswith(("/p/", "/v/", "/api/newsletters/", "/api/dispatches/")):
+    preview = request.url.path.startswith(("/p/", "/v/", "/api/newsletters/", "/api/dispatches/"))
+    if not preview:
         h.setdefault("X-Frame-Options", "DENY")  # email previews may be shown inside the app
+    # Content-Security-Policy: no inline or third-party scripts; styles may be inline (the app sets style attributes).
+    h.setdefault("Content-Security-Policy",
+                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                 "img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; "
+                 "object-src 'none'; base-uri 'self'; form-action 'self'; "
+                 + ("frame-ancestors 'self'" if preview else "frame-ancestors 'none'"))
     if auth.secure_cookies():
         h.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return resp
@@ -1121,6 +1128,9 @@ def dispatch_view(token: str):
     tenant, d = D.find_dispatch(token)
     if not d:
         return HTMLResponse("<h2 style='font-family:Arial'>This email link is not valid.</h2>", status_code=404)
+    st = D.link_state(d, "link_issued_at")
+    if st:
+        return HTMLResponse("<h2 style='font-family:Arial'>This email link has %s.</h2>" % ("expired" if st == "expired" else "been withdrawn"), status_code=410)
     D.dispatch_viewed(tenant, d)
     return HTMLResponse(d["html"], headers={"X-Robots-Tag": "noindex"})
 
@@ -1314,7 +1324,7 @@ def newsletter_share(request: Request, p: dict = Body(default={})):
             newsletter_preview(request, style=style, country=p.get("country"), live=0)).body.decode()
     token = secrets.token_urlsafe(18)
     rec, _ = db.put(c.tid, "newsletter", {"subject": "Shared %s (%s)" % ("live email" if live else "preview", style), "html": html, "share_token": token,
-                                          "by": c.user["email"], "style": style, "live": live}, status="shared")
+                                          "by": c.user["email"], "style": style, "live": live, "share_issued_at": time.time()}, status="shared")
     db.audit(c.tid, c.user, "preview_shared", "newsletter", rec["id"], {"style": style})
     return {"url": "%s/p/%s" % (base_url(request), token), "id": rec["id"]}
 
@@ -1327,7 +1337,11 @@ def shared_preview(token: str):
                     ('%"share_token": "' + token.replace("%", "") + '"%',))
     if len(rows) != 1:
         return HTMLResponse("<h2 style='font-family:Arial'>This preview link has been withdrawn.</h2>", status_code=404)
-    return HTMLResponse(db.get(rows[0]["tenant_id"], rows[0]["id"])["html"], headers={"X-Robots-Tag": "noindex"})
+    rec = db.get(rows[0]["tenant_id"], rows[0]["id"])
+    st = D.link_state(rec, "share_issued_at")
+    if st:
+        return HTMLResponse("<h2 style='font-family:Arial'>This preview link has %s.</h2>" % ("expired" if st == "expired" else "been withdrawn"), status_code=410)
+    return HTMLResponse(rec["html"], headers={"X-Robots-Tag": "noindex"})
 
 
 @app.get("/api/newsletters/preview")
@@ -1519,6 +1533,17 @@ def _page(title, body):
         '<p style="font-size:12px;color:#8e89a3;margin-top:12px"><a href="/legal/privacy" style="color:#8e89a3">Privacy</a> · <a href="/legal/terms" style="color:#8e89a3">Terms</a> · <a href="/legal/cookies" style="color:#8e89a3">Cookies</a></p></div></body></html>' % (D._e(title), body))
 
 
+@app.post("/api/links/{kind}/{rid}/revoke")
+def revoke_shared_link(request: Request, kind: str, rid: str):
+    """Withdraw a shared link (email response, dispatch view or newsletter share) so it stops working at once."""
+    c = ctx(request)
+    c.need("approve")
+    if kind not in ("brief", "dispatch", "newsletter"):
+        raise HTTPException(404, "Unknown link type")
+    D.revoke_link(c.tenant, c.user, kind, rid)
+    return {"ok": True}
+
+
 @app.get("/r/{token}/o.gif")
 def open_pixel(token: str):
     tenant, b = D.find_by_token(token)
@@ -1532,6 +1557,9 @@ def respond_page(token: str, a: str = "actioned"):
     tenant, b = D.find_by_token(token)
     if not b:
         return _page("Link not valid", "<h2>This link is not valid</h2><p>It may have been replaced by a newer newsletter.</p>")
+    st = D.link_state(b, "released_at")
+    if st:
+        return _page("Link %s" % st, "<h2>This link has %s</h2><p>Ask your EvolvWorks contact for an updated link.</p>" % ("expired" if st == "expired" else "been withdrawn"))
     D.mark_opened(tenant, b, "link")
     a = a if a in D.ACTIONS else "actioned"
     cur = ""
@@ -1565,6 +1593,9 @@ async def respond_submit(token: str, request: Request):
     tenant, b = D.find_by_token(token)
     if not b:
         return _page("Link not valid", "<h2>This link is not valid</h2>")
+    st = D.link_state(b, "released_at")
+    if st:
+        return _page("Link %s" % st, "<h2>This link has %s</h2>" % ("expired" if st == "expired" else "been withdrawn"))
     form = dict((await request.form()).items())
     try:
         who = (form.get("responder") or "").strip()[:80]

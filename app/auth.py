@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 from . import db
 
 SESSION_DAYS = 14
+IDLE_MINUTES = 30
 COOKIE = "aigtm_session"
 
 # What each role may do. Roles are per tenant (a user can be admin in one client and viewer in another).
@@ -66,8 +67,8 @@ def start_session(user_id, tenant_id=None):
         tenant_id = ms[0]["tenant_id"] if ms else None
     token = secrets.token_urlsafe(32)
     db.execute(
-        "INSERT INTO sessions (token,user_id,tenant_id,expires) VALUES (?,?,?,?)",
-        (token, user_id, tenant_id, db.now() + SESSION_DAYS * 86400),
+        "INSERT INTO sessions (token,user_id,tenant_id,expires,last_seen) VALUES (?,?,?,?,?)",
+        (token, user_id, tenant_id, db.now() + SESSION_DAYS * 86400, db.now()),
     )
     return token
 
@@ -105,6 +106,14 @@ def current(request: Request, need_tenant=True):
     s = db.one("SELECT * FROM sessions WHERE token=?", (token,))
     if not s or s["expires"] < db.now():
         raise HTTPException(401, "Session expired")
+    # Idle timeout: 30 minutes without activity ends the session. Activity is recorded at most once a minute.
+    now = db.now()
+    last = dict(s).get("last_seen")
+    if last and now - float(last) > IDLE_MINUTES * 60:
+        db.execute("DELETE FROM sessions WHERE token=?", (token,))
+        raise HTTPException(401, "Session expired after inactivity")
+    if not last or now - float(last) > 60:
+        db.execute("UPDATE sessions SET last_seen=? WHERE token=?", (now, token))
     user = db.one("SELECT id,email,name FROM users WHERE id=?", (s["user_id"],))
     if not user:
         raise HTTPException(401, "Sign in required")
