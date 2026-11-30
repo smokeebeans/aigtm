@@ -1120,7 +1120,7 @@ PAGES.governance = async () => {
     const row = (area, now, next) => `<tr><td><b>${area}</b></td><td class="small">${now}</td><td class="small">${next}</td></tr>`;
     body = `<div class="banner">MVP status. These are planning items to agree with the client before scaling beyond the MVP; nothing below claims a certification or a final security architecture.</div>
       <div class="card tablewrap"><h2>Security & confidentiality plan</h2><table><tr><th>Area</th><th>In place in the MVP</th><th>To decide before scaling</th></tr>
-      ${row("Data residency", "Hosted on Render, Singapore region", "Confirm the client's residency and outsourcing requirements (MAS TRM / outsourcing guidelines, bank policy)")}
+      ${row("Data residency", "Google Cloud: app and database in Mumbai (asia-south1), global load balancer and CDN at the edge", "Confirm the client's residency and outsourcing requirements (MAS TRM / outsourcing guidelines, bank policy)")}
       ${row("Access control", "Per-workspace isolation; roles (owner, admin, analyst, sales/RM, viewer); RMs see only their own opportunities", "SSO with the bank's identity provider; MFA; periodic access reviews")}
       ${row("Encryption", "HTTPS in transit; secure, HTTP-only session cookies", "Encryption at rest for the database and backups; key management")}
       ${row("Personal data", "Business contacts only, with source links; no personal social media scraping; PDPA note on each contact", "PDPA/DPDP data-processing agreement; retention and deletion schedule; data-subject requests")}

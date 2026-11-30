@@ -3,12 +3,12 @@
 Version 2026-11-27 · Draft for review by qualified counsel
 
 ## Data map
-- **Primary storage**: Singapore (Render, Singapore region).
+- **Primary storage**: India (Google Cloud, Mumbai region asia-south1). Traffic enters through Google's global edge (load balancer and CDN).
 - **Outbound transfers**: United States (Anthropic, OpenAI, SendGrid, Google) for AI processing and email delivery.
 - **Access**: EvolvWorks staff (India / Singapore / UK as applicable) and client RMs access the Platform remotely.
 
 ## UK (UK GDPR Chapter V)
-- Singapore has no UK adequacy decision, so UK personal data hosted in Singapore needs an appropriate safeguard: the **UK International Data Transfer Agreement (IDTA)** or the **UK Addendum to the EU SCCs** between the UK exporter (client or EvolvWorks UK entity) and EvolvWorks / Render.
+- India has no UK adequacy decision, so UK personal data hosted in India needs an appropriate safeguard: the **UK International Data Transfer Agreement (IDTA)** or the **UK Addendum to the EU SCCs** between the UK exporter (client or EvolvWorks UK entity) and EvolvWorks / Google Cloud.
 - US transfers: the **UK–US Data Bridge** where the recipient is certified to the Data Privacy Framework UK Extension; otherwise the IDTA / Addendum.
 - A **Transfer Risk Assessment** (TRA) is recorded for each destination (template below).
 
@@ -23,4 +23,4 @@ Version 2026-11-27 · Draft for review by qualified counsel
 |---|---|---|---|---|---|---|
 | US | Anthropic | Business text, contact names/titles | SCCs + UK Addendum / DPF | Moderate (FISA 702) | TLS, data minimisation, no special category data, no training use | Acceptable |
 | US | SendGrid | RM email + content | SCCs + UK Addendum / DPF | Moderate | TLS, minimal content | Acceptable |
-| Singapore | Render | All Platform data | IDTA / Addendum | Low | Encryption at rest and in transit, access control | Acceptable |
+| India | Google Cloud (Mumbai) | All Platform data | IDTA / Addendum; Google Cloud DPA | Low to moderate | Encryption at rest and in transit, access control, audit logs | Acceptable |

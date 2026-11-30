@@ -45,7 +45,7 @@ Only with service providers that help us run the Platform (see the Sub-processor
 
 ## 6. International transfers
 
-The Platform is hosted in **Singapore**. Some providers (AI models, email delivery) process data in the **United States**. Transfers from the UK rely on the UK International Data Transfer Addendum to the EU Standard Contractual Clauses (or the UK–US Data Bridge where the recipient is certified). Transfers from Singapore rely on contractual safeguards meeting the PDPA Transfer Limitation Obligation. See the International Data Transfer documentation.
+The Platform's application and database are hosted on Google Cloud in **Mumbai, India** (asia-south1). Visitors connect through Google's global network edge (load balancer and content delivery), which caches only public page assets, not personal data. Some providers (AI models, email delivery) process data in the **United States**. Transfers from the UK rely on the UK International Data Transfer Addendum to the EU Standard Contractual Clauses (or the UK–US Data Bridge where the recipient is certified). Transfers from Singapore rely on contractual safeguards meeting the PDPA Transfer Limitation Obligation. See the International Data Transfer documentation.
 
 ## 7. How long we keep it
 
