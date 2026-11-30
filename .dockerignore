@@ -1,0 +1,10 @@
+.venv
+.git
+aigtm.db*
+backups
+server.log
+tests
+__pycache__
+*.pyc
+demo-credentials.txt
+.env

@@ -1470,6 +1470,27 @@ def privacy_retention(request: Request):
     return CP.run_retention(c.tenant, c.user)
 
 
+@app.get("/api/admin/backup/download")
+def backup_download(request: Request):
+    """Owner-only: download a fresh copy of the whole database (used to move hosting). Audited."""
+    c = ctx(request)
+    if c.role != "owner":
+        raise HTTPException(403, "Only an owner can download the database")
+    path = CP.backup()
+    if not path:
+        raise HTTPException(400, "Postgres databases are backed up by the database provider")
+    import shutil
+    fresh = path + ".download"
+    src = __import__("sqlite3").connect(db.SQLITE_PATH)
+    dst = __import__("sqlite3").connect(fresh)
+    with dst:
+        src.backup(dst)
+    src.close()
+    dst.close()
+    db.audit(c.tid, c.user, "database_downloaded", None, None, {})
+    return FileResponse(fresh, filename="aigtm-%s.db" % time.strftime("%Y%m%d-%H%M"), media_type="application/octet-stream")
+
+
 @app.post("/api/privacy/backup")
 def privacy_backup(request: Request):
     c = ctx(request)
