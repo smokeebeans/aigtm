@@ -1,6 +1,6 @@
 """Background jobs (scans, enrichment, generation). DB-backed status so the UI can poll.
 
-Runs in-process with a thread pool: enough for one Render instance. Swap for a Redis
+Runs in-process with a thread pool: enough for one Cloud Run instance. Swap for a Redis
 queue (RQ/Celery) when running several web instances.
 """
 import json

@@ -131,4 +131,4 @@ def current(request: Request, need_tenant=True):
 
 
 def secure_cookies():
-    return os.environ.get("AIGTM_SECURE_COOKIES", "1" if os.environ.get("RENDER") else "0") == "1"
+    return os.environ.get("AIGTM_SECURE_COOKIES", "0") == "1"

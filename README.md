@@ -39,11 +39,13 @@ On a fresh install one starter workspace is created and scanned live. The first 
 
 Without an AI key the platform runs in **rule-based mode**: signals are still fetched live with real links, but classification uses keyword rules and company names are marked as guesses. Add a key for full-quality research, briefs, outreach and handovers.
 
-## Deploy on Render
+## Deploy on Google Cloud
 
-1. New → Blueprint → choose this repository (uses `render.yaml`).
-2. In the service's Environment tab set `ANTHROPIC_API_KEY` (and optionally `OPENAI_API_KEY`) and `DEMO_PASSWORD`.
-3. Open the service URL and sign in.
+The production app runs on Cloud Run (asia-south1, Mumbai) with Cloud SQL Postgres, behind a global HTTPS load balancer and Identity-Aware Proxy.
+
+1. Build and deploy from source: `gcloud run deploy aigtm --source . --region asia-south1` (use the flags for ingress, access and instance settings in the deployment notes).
+2. Set secrets and environment variables in Secret Manager / the service settings, never in the repository: `DATABASE_URL`, `ANTHROPIC_API_KEY` (and optionally `OPENAI_API_KEY`), `DEMO_PASSWORD`, `AIGTM_SECURE_COOKIES=1`, `AIGTM_ALLOW_SIGNUP=0`, `AIGTM_BASE_URL`.
+3. Open the service URL through IAP and sign in.
 
 ## Running a live client walkthrough
 
@@ -65,6 +67,6 @@ Without an AI key the platform runs in **rule-based mode**: signals are still fe
 
 ## Known limits
 
-- Postgres support is written but has not been tested yet; SQLite on a Render disk is the tested default.
+- Production runs on Postgres (Cloud SQL). SQLite is the default for local development.
 - Sending email or LinkedIn messages happens in your own tools; the platform tracks approval, sending and replies, and fires webhooks.
 - Contact databases (Apollo, ZoomInfo, Sales Navigator) are not connected yet; people come from company websites or manual entry with a source.

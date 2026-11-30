@@ -1,4 +1,4 @@
-"""Storage layer. SQLite locally, Postgres on Render (set DATABASE_URL).
+"""Storage layer. SQLite locally, Postgres in production (set DATABASE_URL).
 
 Every read and write of tenant data goes through functions here that take a
 tenant_id, so one client can never see another client's records.
@@ -28,7 +28,7 @@ def new_id(prefix=""):
 
 def _connect():
     if IS_PG:
-        import psycopg  # installed on Render via requirements.txt
+        import psycopg  # listed in requirements.txt
 
         url = DATABASE_URL.replace("postgres://", "postgresql://", 1)
         conn = psycopg.connect(url, autocommit=True)
