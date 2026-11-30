@@ -8,7 +8,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app import compliance, db  # noqa: E402  (db reads DATABASE_URL)
 
 assert db.IS_PG, "Set DATABASE_URL to the Postgres database"
-src = sqlite3.connect(sys.argv[1])
+import shutil, tempfile  # noqa: E402
+local = os.path.join(tempfile.mkdtemp(), "source.db")  # SQLite cannot open files on read-only network mounts
+shutil.copyfile(sys.argv[1], local)
+src = sqlite3.connect(local)
 src.row_factory = sqlite3.Row
 db.init()
 compliance.init()

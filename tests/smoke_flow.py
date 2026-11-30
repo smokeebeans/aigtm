@@ -5,6 +5,12 @@ import http.cookiejar, json, os, sys, time, urllib.request
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8100"
 jar = http.cookiejar.CookieJar()
 op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+if os.environ.get("AIGTM_BEARER"):  # testing a private Cloud Run service with the tester's Google identity token
+    _auth = [("Authorization", "Bearer " + os.environ["AIGTM_BEARER"])]
+    op.addheaders = _auth
+    _plain = urllib.request.build_opener()
+    _plain.addheaders = _auth
+    urllib.request.install_opener(_plain)
 
 
 def call(method, path, body=None, expect=200):
