@@ -855,7 +855,7 @@ function briefBody(b) {
     <div class="small"><b>Who to talk to</b>${(b.contacts || []).map((c) => `<div>• <b>${esc(c.name)}</b>, ${esc(c.title)} ${P("ok", "verified")} ${c.profile_url ? ext(c.profile_url, "LinkedIn") : ""}</div>`).join("") || '<div class="faint">No verified contact yet</div>'}
       ${(b.discovery_questions || []).length ? `<div style="margin-top:8px"><b>First-call questions</b><ol style="margin:2px 0;padding-left:18px">${b.discovery_questions.slice(0, 5).map((q) => `<li>${esc(q)}</li>`).join("")}</ol></div>` : ""}
       <div style="margin-top:8px"><b>How we know this</b> <span class="muted">${esc(b.how_we_know)}</span></div>
-      ${(b.sources || []).map((s) => `<div>• ${ext(s.url, s.title)} <span class="faint">${esc(s.publisher)}, ${fmtDate(s.date)}</span> ${s.verified ? P("ok", "verified") : P("warn", "not verified")}
+      ${(b.sources || []).map((s) => `<div>• ${ext(s.url, s.title)} <span class="faint">${esc(s.publisher)}, ${fmtDate(s.date)}</span> ${s.verified ? P("ok", "verified") : P("warn", "not verified")} ${s.link_status === "works" ? P("ok", "link works") : s.link_status === "broken" ? P("bad", "link broken") : P("", "link not checked")}
         ${s.verification_note ? `<div class="faint" style="padding-left:10px">${esc(s.verified_by || "")}: ${esc(s.verification_note)}</div>` : ""}</div>`).join("")}</div></div>`;
 }
 const briefHead = (b) => `<div class="row between"><div><div class="small muted">${esc(b.account_name)} · ${tierPill(b.tier)} ${b.score ?? ""} · ${P("line", b.country || "Global")}</div><h2 style="margin:4px 0 0">${esc(b.headline)}</h2></div>${briefPill(b.status)}</div>`;

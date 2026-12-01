@@ -521,6 +521,25 @@ def verify_signal(request: Request, sid: str, p: dict = Body(...)):
     return db.get(c.tid, sid)
 
 
+LINK_STATUSES = {"works", "broken", "not_checked"}
+
+
+@app.post("/api/signals/{sid}/link-status")
+def set_signal_link_status(request: Request, sid: str, p: dict = Body(...)):
+    """Record whether the source link opens. Separate from human verification: never changes verified_by_human."""
+    c = ctx(request)
+    c.need("write")
+    s = db.get(c.tid, sid, "signal")
+    if not s:
+        raise HTTPException(404, "Not found")
+    status = p.get("status")
+    if status not in LINK_STATUSES:
+        raise HTTPException(400, "status must be one of: works, broken, not_checked")
+    db.update(c.tid, sid, {"link_status": status, "link_checked_at": time.time(), "link_checked_by": c.user["email"]})
+    db.audit(c.tid, c.user, "link_status_signal", "signal", sid, {"status": status})
+    return db.get(c.tid, sid)
+
+
 @app.post("/api/signals/{sid}/opportunity")
 def signal_to_opp(request: Request, sid: str):
     c = ctx(request)
