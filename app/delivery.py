@@ -227,6 +227,34 @@ def release(tenant, user, brief_id, rm_user_id=None, edits=None, via="live"):
     return db.get(tid, brief_id)
 
 
+MAX_RM_EMAILS = 10
+
+
+def send_to_rm(tenant, user, brief_id, base_url_value):
+    """Email one released brief to its RM now. Up to MAX_RM_EMAILS sends per brief."""
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    if not b:
+        raise ValueError("Brief not found")
+    if b["status"] not in ("released", "delivered"):
+        raise ValueError("Only released intelligence can be emailed to the RM")
+    count = int(b.get("email_count") or 0)
+    if count >= MAX_RM_EMAILS:
+        raise ValueError("This brief has already been emailed %d times" % MAX_RM_EMAILS)
+    if not smtp_configured(tenant):
+        raise ValueError("Email sending is not set up")
+    rm = _user(b["rm_user_id"])
+    body = render_newsletter(tenant, rm, [b], base_url_value.rstrip("/"), style=settings(tenant)["email_style"])
+    subject = "New validated intelligence: %s" % (b.get("account_name") or tenant["name"])
+    send_mail(tenant, rm["email"], subject, body, "Open this email in an HTML-capable client, or visit %s/#/inbox" % base_url_value.rstrip("/"))
+    now = time.time()
+    db.update(tid, brief_id, {"email_count": count + 1, "last_emailed_at": now, "delivered_at": now,
+                              "history": _hist(b, "emailed", user["email"], rm["email"] + " (%d of %d)" % (count + 1, MAX_RM_EMAILS))},
+              status="delivered")
+    db.audit(tid, user, "brief_emailed_rm", "brief", brief_id, {"rm": rm["email"], "count": count + 1})
+    return db.get(tid, brief_id)
+
+
 def approve_for_allocation(tenant, user, brief_id, edits=None):
     """Weekly-review mode: stage 1 (EvolvWorks QC) passes the brief, but the RM is chosen later in the allocation meeting."""
     tid = tenant["id"]
