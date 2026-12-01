@@ -866,7 +866,7 @@ PAGES.review = async () => {
   const have = new Set(briefs.map((b) => b.opportunity_id));
   const ready = opps.filter((o) => !have.has(o.id) && o.status !== "Not relevant" && o.status !== "Watch");
   const drafts = briefs.filter((b) => b.status === "draft"), released = briefs.filter((b) => b.status === "released" && !b.delivered_at);
-  const SB = { released: ["acc", "Released"], parked: ["warn", "On hold"], rejected: ["bad", "Rejected"] };
+  const SB = { released: ["acc", "Released"], delivered: ["info", "Emailed"], parked: ["warn", "On hold"], rejected: ["bad", "Rejected"] };
   const sendBack = briefs.filter((b) => SB[b.status] && !b.handover_id);
   const sbCount = (st) => sendBack.filter((b) => b.status === st).length;
   const rmOpts = (sel) => `<option value="">Choose RM…</option>` + mem.members.map((m) => `<option value="${m.id}" ${sel === m.id ? "selected" : ""}>${esc(m.name || m.email)} (${esc(m.role)})</option>`).join("");
@@ -904,7 +904,7 @@ PAGES.review = async () => {
         <td class="small">${esc(b.rm_name || b.rm_email || "")}</td>
         <td>${P(SB[b.status][0], SB[b.status][1])}</td>
         <td class="small">${b.response ? esc(b.response.label || b.response.action || "") + (b.response.note ? `<div class="faint">${esc(b.response.note)}</div>` : "") : `<span class="faint">—</span>`}</td>
-        <td class="small">${ago((b.response && b.response.at) || b.released_at)}</td></tr>`).join("")}
+        <td class="small">${ago((b.response && b.response.at) || b.released_at)}${can("approve") && (b.status === "released" || b.status === "delivered") ? `<div style="margin-top:4px"><button class="btn sm" data-act="sendagain" data-id="${b.id}">✓ Send again</button></div>` : ""}</td></tr>`).join("")}
       </table>
       <div class="small faint" style="margin-top:8px">Nothing is emailed by this. Each item is checked again before it reaches an RM.</div></div>` : `<p class="muted small">No released, on-hold or rejected intelligence.</p>`);
 };
@@ -1431,6 +1431,7 @@ const ACT = {
     toast(redo ? "Redone" : `Undone: ${r.label}`); render();
   }),
   prepareall: () => guard(async () => { const r = await post("/api/briefs/prepare"); toast(`${r.prepared} brief${r.prepared === 1 ? "" : "s"} ready for review`); render(); }),
+  sendagain: (el) => guard(async () => { await post(`/api/briefs/${el.dataset.id}/resend`); toast("Sent again to the RM"); render(); }),
   releasebrief: (el) => guard(async () => {
     const id = el.dataset.id, rm = document.getElementById("rm_" + id).value;
     if (!rm) return toast("Choose the relationship manager first", true);

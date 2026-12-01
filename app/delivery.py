@@ -201,6 +201,22 @@ def prepare_all(tenant, user=None):
 
 # ------------------------------------------------------------------ release (human validation gate)
 
+def resend(tenant, user, brief_id):
+    """Send a released (or already emailed) brief to its RM again: it returns to the newsletter queue."""
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    if not b:
+        raise ValueError("Brief not found")
+    if b["status"] not in ("released", "delivered"):
+        raise ValueError("Only released or emailed intelligence can be sent again")
+    if not b.get("rm_user_id"):
+        raise ValueError("No relationship manager is set on this item")
+    db.update(tid, brief_id, {"delivered_at": None, "resent_at": time.time(),
+                              "history": _hist(b, "released", user["email"], "sent again to %s" % (b.get("rm_email") or "RM"))}, status="released")
+    db.audit(tid, user, "brief_resent", "brief", brief_id, {"rm": b.get("rm_email")})
+    return db.get(tid, brief_id)
+
+
 def release(tenant, user, brief_id, rm_user_id=None, edits=None, via="live"):
     tid = tenant["id"]
     b = db.get(tid, brief_id, "brief")

@@ -1209,6 +1209,13 @@ def release_brief(request: Request, bid: str, p: dict = Body(default={})):
     return D.release(c.tenant, c.user, bid, p.get("rm_user_id"), p.get("edits"))
 
 
+@app.post("/api/briefs/{bid}/resend")
+def resend_brief(request: Request, bid: str):
+    c = ctx(request)
+    c.need("approve")  # same human gate as releasing
+    return D.resend(c.tenant, c.user, bid)
+
+
 @app.post("/api/briefs/{bid}/return-to-review")
 def return_brief_to_review(request: Request, bid: str, p: dict = Body(default={})):
     c = ctx(request)
