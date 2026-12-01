@@ -471,6 +471,23 @@ def withhold(tenant, user, brief_id, note):
     db.audit(tenant["id"], user, "brief_withheld", "brief", brief_id, {"note": note})
 
 
+def return_to_review(tenant, user, brief_id, note=""):
+    """Move a released brief back to Review & release, so it can be validated and released again.
+    Only allowed before the RM has been emailed (delivered_at is set when the email goes out)."""
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    if not b:
+        raise ValueError("Brief not found")
+    if b["status"] != "released":
+        raise ValueError("Only released intelligence can go back to review")
+    if b.get("delivered_at"):
+        raise ValueError("This brief has already been emailed to the RM and cannot go back to review")
+    db.update(tid, brief_id, {"released_at": None, "reviewer": None,
+                              "history": _hist(b, "returned to review", user["email"], note or "returned from release")}, status="draft")
+    db.audit(tid, user, "brief_returned_to_review", "brief", brief_id, {"note": note})
+    return db.get(tid, brief_id)
+
+
 def find_by_token(token):
     if not token or len(token) < 20:
         return None, None

@@ -876,7 +876,7 @@ PAGES.review = async () => {
       ${can("approve") ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="releasebrief" data-id="${b.id}">✓ Validate and release to RM</button><span class="small faint">Released items go to the RM's inbox and the next newsletter.</span></div>` : ""}
     </div>`).join("") : emptyCard("Nothing awaiting review", ready.length ? "Click “Prepare briefs” to turn opportunities into intelligence briefs." : "New opportunities appear here once signals are found and qualified.")) +
     `<h2 style="margin-top:16px">Released, waiting for the newsletter (${released.length})</h2>` +
-    (released.length ? `<div class="card"><table><tr><th>Intelligence</th><th>RM</th><th>Released by</th><th>When</th></tr>${released.map((b) => `<tr><td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td><td class="small">${esc(b.rm_name || b.rm_email)}</td><td class="small">${esc(b.reviewer)}</td><td class="small">${ago(b.released_at)}</td></tr>`).join("")}</table></div>` : `<p class="muted small">None. Everything released has been sent.</p>`);
+    (released.length ? `<div class="card"><table><tr><th>Intelligence</th><th>RM</th><th>Released by</th><th>When</th><th></th></tr>${released.map((b) => `<tr><td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td><td class="small">${esc(b.rm_name || b.rm_email)}</td><td class="small">${esc(b.reviewer)}</td><td class="small">${ago(b.released_at)}</td><td>${can("approve") ? `<button class="btn sm" data-act="returnreview" data-id="${b.id}">↩ Back to review</button>` : ""}</td></tr>`).join("")}</table></div>` : `<p class="muted small">None. Everything released has been sent.</p>`);
 };
 
 async function allocQueue() {
@@ -1343,6 +1343,10 @@ const ACT = {
     const note = prompt("How did you check this handover card? (recorded in the audit log)", "Checked sources, contacts and approach");
     if (!note) return;
     await post(`/api/handovers/${el.dataset.id}/approve`, { note }); toast("Handover card approved"); render();
+  }),
+  returnreview: (el) => guard(async () => {
+    if (!confirm("Move this back to Review & release? It will not reach the RM until you release it again.")) return;
+    await post(`/api/briefs/${el.dataset.id}/return-to-review`, {}); toast("Moved back to Review & release"); render();
   }),
   prepareall: () => guard(async () => { const r = await post("/api/briefs/prepare"); toast(`${r.prepared} brief${r.prepared === 1 ? "" : "s"} ready for review`); render(); }),
   releasebrief: (el) => guard(async () => {
