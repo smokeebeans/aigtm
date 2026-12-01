@@ -242,7 +242,7 @@ function renderTop() {
     </select>
     <span class="grow"></span>
     ${jobs.map((j) => `<span class="job"><span class="spin"></span>${esc(j.label)}: ${esc(j.progress || "")}</span>`).join("")}
-    ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill warn" title="Add ANTHROPIC_API_KEY or OPENAI_API_KEY">Rule-based mode (no AI key)</span>` : `<span class="pill ok" title="AI provider: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}"><span class="live-dot"></span>&nbsp;Agent is Active</span>`}
+    ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill ok" title="Agents are running"><svg class="agent-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3" fill="currentColor"/><circle cx="6" cy="1.5" r="1.2" fill="currentColor"/><circle cx="6" cy="10.5" r="1.2" fill="currentColor"/><circle cx="1.5" cy="6" r="1.2" fill="currentColor"/><circle cx="10.5" cy="6" r="1.2" fill="currentColor"/></svg>&nbsp;Agents is active</span>` : `<span class="pill ok" title="AI provider: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}"><span class="live-dot"></span>&nbsp;Agent is Active</span>`}
     <button class="btn sm" data-act="theme" title="${themeTitle()}" aria-label="Toggle dark mode">${themeIcon()}</button>
     ${can("write") ? `<button class="btn primary" data-act="scan" ${jobs.some((j) => j.label === "Live scan") ? "disabled" : ""}>Scan now</button>` : ""}`;
   top.querySelector("#ws").onchange = (e) => switchWs(e.target.value);
@@ -884,7 +884,7 @@ PAGES.review = async () => {
   const rmOpts = (sel) => `<option value="">Choose RM…</option>` + mem.members.map((m) => `<option value="${m.id}" ${sel === m.id ? "selected" : ""}>${esc(m.name || m.email)} (${esc(m.role)})</option>`).join("");
   return head("Review & release", "Human validation gate: intelligence reaches a relationship manager only after a reviewer checks and releases it.",
     `${can("write") && ready.length ? `<button class="btn" data-act="prepareall">Prepare ${ready.length} brief${ready.length === 1 ? "" : "s"}</button>` : ""}
-     ${can("approve") ? (mem.smtp ? `<button class="btn primary" data-act="sendnews" ${released.length ? "" : "disabled"}>Send newsletter (${released.length})</button>` : `<button class="btn" disabled title="Email sending is not set up yet. Released items are in the RM inbox.">✉ Send newsletter · email setup pending</button>`) : ""}`) +
+`) +
     flowStrip() +
     (mem.smtp ? "" : `<div class="banner info">Email sending is not set up yet, so released items go to each RM's <a href="#/inbox">RM inbox</a> and the newsletter is prepared as a preview. ${can("configure") ? `<a href="#/governance/email">Set up email sending →</a>` : "An admin can set it up in Governance → Email sending."}</div>`) +
     `<h2 style="margin-top:6px">Awaiting review (${drafts.length})</h2>` +

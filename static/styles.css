@@ -144,6 +144,11 @@ h1 { color: var(--text); }
 .breakdown td { padding: 5px 8px; font-size: 13px; }
 .chip-input { display: flex; flex-wrap: wrap; gap: 4px; }
 details > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+@keyframes agentSpin { to { transform: rotate(360deg); } }
+@keyframes agentPulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.25); opacity: .6; } }
+.agent-icon { display: inline-block; width: 12px; height: 12px; animation: agentSpin 2.4s linear infinite; }
+.agent-icon circle { animation: agentPulse 1.6s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+@media (prefers-reduced-motion: reduce) { .agent-icon, .agent-icon circle { animation: none; } }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; box-shadow: 0 0 0 3px var(--ok-soft); }
 .banner { padding: 10px 14px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); font-size: 13px; margin-bottom: 14px; }
 .banner.info { background: var(--info-soft); color: var(--info); }
