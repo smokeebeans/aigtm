@@ -315,7 +315,15 @@ def respond(tenant, brief, action, by, via="app", reason=None, note="", park_unt
         "%s; %s" % (resp["confirmation_label"], resp["outreach_label"]) if action == "actioned" else "")
     patch.update(response=resp, history=_hist(brief, ACTIONS[action].lower(), by,
                                               (detail + (": " if detail and note else "") + (note or "")).strip()))
-    db.update(tid, brief["id"], patch, status=action)
+    status = action
+    # Not accepted (on hold or rejected) by the RM: send it back to Review & release for EvolvWorks to decide again.
+    # The RM's answer stays on the record. Handover emails follow their own flow and are not sent back.
+    if action in ("parked", "rejected") and not brief.get("handover_id"):
+        status = "draft"
+        patch.update(released_at=None, reviewer=None, delivered_at=None,
+                     history=_hist(dict(brief, history=patch["history"]), "back to review", by,
+                                   "RM %s; returned to Review & release" % ACTIONS[action].lower()))
+    db.update(tid, brief["id"], patch, status=status)
     actor = {"email": by}
     # Handover emails: the RM's answer is the sales decision on that lead.
     if brief.get("handover_id"):
