@@ -758,10 +758,19 @@ S.contentTypes = null;
 
 // ---------- Module 10: leads
 PAGES.leads = async () => {
-  const leads = await records("lead", { limit: 2000 });
+  const [leads, briefs] = await Promise.all([records("lead", { limit: 2000 }), records("brief", { limit: 500 })]);
   const stages = ["New", "Engaged", "Qualified", "Sales-ready", "Nurture", "Disqualified"];
+  // RM reactions to released intelligence: Accept / Hold / Reject, instructions, and emails sent.
+  const RESP = { actioned: ["ok", "Accepted"], parked: ["warn", "On hold"], rejected: ["bad", "Rejected"] };
+  const reacted = briefs.filter((b) => b.response || (b.instructions || []).length || (b.email_count || 0) > 0);
+  const rmPanel = `<div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 8px">RM reactions and suggestions (${reacted.length})</h2>` +
+    (reacted.length ? reacted.map((b) => `<div style="border-top:1px solid var(--line);padding:8px 0">
+      <div><b>${esc(b.account_name)}</b> <span class="small muted">· ${esc(b.headline)}</span></div>
+      <div class="small">${b.response ? P((RESP[b.response.action] || ["", b.response.action])[0], (RESP[b.response.action] || ["", b.response.action])[1]) + " " + (b.response.note ? esc(b.response.note) : "") + ` <span class="faint">by ${esc(b.response.by || b.rm_name || "")} · ${ago(b.response.at)}</span>` : `<span class="faint">No Accept / Hold / Reject yet</span>`}</div>
+      ${(b.instructions || []).map((x) => `<div class="small" style="margin-top:4px">✎ <b>Instruction:</b> ${esc(x.text)} <span class="faint">· ${ago(x.at)}${x.done ? " · done" : ""}</span></div>`).join("")}
+      <div class="small faint">Emailed to RM ${b.email_count || 0} of 10${b.last_emailed_at ? " · last " + ago(b.last_emailed_at) : ""}</div></div>`).join("") : `<p class="muted small">No RM has replied yet. Replies from the email buttons (Accept, Hold, Reject, Instruction) show here.</p>`) + `</div>`;
   return head("Lead management", "One lead per contact (no duplicates), with full activity history. Moving a lead to Qualified prepares the sales handover automatically.",
-    `<a class="btn" href="/api/export/lead.csv">Export CSV</a>`) +
+    `<a class="btn" href="/api/export/lead.csv">Export CSV</a>`) + rmPanel +
     (leads.length ? `<div class="kanban">${stages.map((st) => `<div class="col"><h3>${st} · ${leads.filter((l) => l.status === st).length}</h3>
       ${leads.filter((l) => l.status === st).map((l) => `<div class="item" data-act="openlead" data-id="${l.id}"><b>${esc(l.contact_name)}</b><div class="small muted">${esc(l.contact_title || "")}</div>
         <div class="small">${esc(l.account_name)}</div><div class="row small" style="margin-top:4px">${tierPill(l.tier)} <span class="faint">${esc(l.response_status)}</span></div>
