@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import time
+import urllib.error
 
 from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -441,7 +442,13 @@ def manual_signal(request: Request, p: dict = Body(...)):
     url = (p.get("url") or "").strip()
     if not url.startswith("http"):
         raise HTTPException(400, "Paste the full source URL")
-    page = sources.fetch_page(url)
+    try:
+        page = sources.fetch_page(url)
+    except urllib.error.HTTPError as e:
+        # The publisher refused our request (often 403 for automated fetches). Say so, instead of a 500.
+        raise HTTPException(422, "The source site refused the request (HTTP %s). Open the link in a browser to check it, then add the signal by hand." % e.code)
+    except Exception:
+        raise HTTPException(422, "Could not load that page. Check the link opens in a browser, then try again.")
     item = {"title": page["title"] or url, "link": page["url"], "summary": page["description"] or page["text"][:500],
             "published": None, "publisher": sources.domain_of(page["url"]), "publisher_domain": sources.domain_of(page["url"]), "via": "manual"}
     stored, _ = I.ingest_items(c.tenant, [item], c.user)
