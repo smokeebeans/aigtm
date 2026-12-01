@@ -321,6 +321,9 @@ def _raw(tbl, tenant_id, rid):
     if tbl == "users":
         r = one("SELECT id, email, name, created_at FROM users WHERE id=?", (rid,))
         return dict(r) if r else None
+    if tbl == "password":
+        r = one("SELECT pw_hash FROM users WHERE id=?", (rid,))
+        return {"pw_hash": r["pw_hash"]} if r else None
     if tbl == "memberships":
         uid, tid = rid.split("|", 1)
         r = one("SELECT * FROM memberships WHERE user_id=? AND tenant_id=?", (uid, tid))
@@ -357,13 +360,16 @@ def bind_actor(user):
         execute("UPDATE undo_batches SET actor=? WHERE id=?", (b["actor"], b["id"]))
 
 
-def mark_irreversible(reason):
+def mark_irreversible(reason, tenant_id=None):
+    """Mark the current action as not undoable. Writes its entry at once, so the user still sees why."""
     b = _batch.get()
     if b:
         b["reversible"] = False
         b["note"] = reason
         if b["created"]:
             execute("UPDATE undo_batches SET reversible=0, note=? WHERE id=?", (reason, b["id"]))
+        elif tenant_id:
+            _create_batch_row(b, tenant_id)
 
 
 def relabel_current(label):
@@ -374,24 +380,55 @@ def relabel_current(label):
             execute("UPDATE undo_batches SET label=? WHERE id=?", (label, b["id"]))
 
 
+def _create_batch_row(b, tenant_id):
+    execute(
+        "INSERT INTO undo_batches (id,tenant_id,label,actor,method,path,at,reversible,note,status)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (b["id"], tenant_id, b["label"], b["actor"] or "system", b["method"], b["path"], now(),
+         1 if b["reversible"] else 0, b["note"], "done"),
+    )
+    b["created"] = True
+
+
 def _journal(tenant_id, tbl, rid, kind, before, after):
     b = _batch.get()
     if not b or before == after:
         return
     if not b["created"]:
-        execute(
-            "INSERT INTO undo_batches (id,tenant_id,label,actor,method,path,at,reversible,note,status)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (b["id"], tenant_id, b["label"], b["actor"] or "system", b["method"], b["path"], now(),
-             1 if b["reversible"] else 0, b["note"], "done"),
-        )
-        b["created"] = True
+        _create_batch_row(b, tenant_id)
+    bj = json.dumps(before, default=str) if before is not None else None
+    aj = json.dumps(after, default=str) if after is not None else None
+    if tbl == "password":  # password hashes are stored only encrypted, with a key kept outside the database
+        f = journal_fernet()
+        bj = f.encrypt(bj.encode()).decode() if bj else None
+        aj = f.encrypt(aj.encode()).decode() if aj else None
     execute(
         "INSERT INTO undo_changes (id,batch_id,tenant_id,tbl,record_id,kind,before,after,at) VALUES (?,?,?,?,?,?,?,?,?)",
-        (new_id("c_"), b["id"], tenant_id, tbl, rid, kind,
-         json.dumps(before, default=str) if before is not None else None,
-         json.dumps(after, default=str) if after is not None else None, now()),
+        (new_id("c_"), b["id"], tenant_id, tbl, rid, kind, bj, aj, now()),
     )
+
+
+def journal_fernet():
+    key = os.environ.get("AIGTM_JOURNAL_KEY", "")
+    if not key:
+        raise RuntimeError("AIGTM_JOURNAL_KEY is not set")
+    from cryptography.fernet import Fernet
+    return Fernet(key.encode())
+
+
+def journal_key_configured():
+    return bool(os.environ.get("AIGTM_JOURNAL_KEY"))
+
+
+def _load(tbl, text):
+    if text is None:
+        return None
+    if tbl == "password":
+        try:
+            text = journal_fernet().decrypt(text.encode()).decode()
+        except Exception:
+            raise ValueError("Cannot undo this password change: the journal key has changed")
+    return json.loads(text)
 
 
 def _canon(row):
@@ -415,6 +452,9 @@ def activity(tenant_id, limit=100):
 
 
 def _restore(tbl, tenant_id, rid, row):
+    if tbl == "password":
+        execute("UPDATE users SET pw_hash=? WHERE id=?", (row["pw_hash"], rid))
+        return
     if tbl == "users":
         if row is None:
             execute("DELETE FROM users WHERE id=?", (rid,))
@@ -463,11 +503,11 @@ def revert_batch(tenant_id, bid, actor_email):
         first.setdefault(key, c)
         last[key] = c
     for (tbl, rid), c in last.items():
-        expected = json.loads(c["after"]) if c["after"] else None
+        expected = _load(tbl, c["after"])
         if _canon(_raw(tbl, tenant_id, rid)) != _canon(expected):
             raise ValueError("A later action changed this item. Undo that later action first (see Activity & undo).")
     for (tbl, rid), c in first.items():
-        before = json.loads(c["before"]) if c["before"] else None
+        before = _load(tbl, c["before"])
         current = _raw(tbl, tenant_id, rid)
         _restore(tbl, tenant_id, rid, before)
         _journal(tenant_id, tbl, rid, c["kind"], current, _raw(tbl, tenant_id, rid))

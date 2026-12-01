@@ -5,6 +5,9 @@ import os, sys, tempfile, time
 os.environ.setdefault("AIGTM_DB", os.path.join(tempfile.mkdtemp(), "undo_test.db"))
 os.environ.setdefault("DEMO_PASSWORD", "TestPass-123456")
 os.environ.setdefault("AIGTM_SEED_SAMPLES", "1")
+if not os.environ.get("AIGTM_JOURNAL_KEY"):
+    from cryptography.fernet import Fernet
+    os.environ["AIGTM_JOURNAL_KEY"] = Fernet.generate_key().decode()
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -178,3 +181,44 @@ def test_workspace_reset_then_undo_restores_records():
     assert undo(bid).status_code == 200
     after_ids = {r["id"] for r in db.query("SELECT id FROM records WHERE tenant_id=?", (TID,))}
     assert before_ids <= after_ids
+
+
+def _member_with_password(prefix):
+    email = "%s-%d@example.com" % (prefix, time.time_ns())
+    C.post("/api/members", json={"email": email, "role": "viewer", "password": "Initial-pass-123"}, headers=H)
+    return db.one("SELECT id, pw_hash FROM users WHERE email=?", (email,))
+
+
+def test_password_change_is_undone_with_key():
+    u = _member_with_password("undo-pw")
+    old_hash = u["pw_hash"]
+    bid = batch_of(C.post("/api/members/%s/password" % u["id"], json={"password": "Another-pass-456"}, headers=H))
+    assert db.one("SELECT pw_hash FROM users WHERE id=?", (u["id"],))["pw_hash"] != old_hash
+    assert undo(bid).status_code == 200
+    assert db.one("SELECT pw_hash FROM users WHERE id=?", (u["id"],))["pw_hash"] == old_hash
+
+
+def test_password_undo_refused_after_later_password_change():
+    u = _member_with_password("undo-pw2")
+    first = batch_of(C.post("/api/members/%s/password" % u["id"], json={"password": "First-pass-456"}, headers=H))
+    batch_of(C.post("/api/members/%s/password" % u["id"], json={"password": "Second-pass-456"}, headers=H))
+    r = undo(first)
+    assert r.status_code == 400 and "later action" in r.json()["detail"], r.text
+
+
+def test_password_hash_stored_only_encrypted():
+    rows = db.query("SELECT before, after FROM undo_changes WHERE tbl='password'")
+    assert rows
+    for r in rows:
+        for v in (r["before"], r["after"]):
+            if v:
+                assert "$" not in v or "pw_hash" not in v, "plain hash found in journal"
+
+
+def test_password_change_without_key_is_marked_not_undoable(monkeypatch):
+    u = _member_with_password("undo-pw3")
+    monkeypatch.delenv("AIGTM_JOURNAL_KEY", raising=False)
+    r = C.post("/api/members/%s/password" % u["id"], json={"password": "Nokey-pass-789"}, headers=H)
+    assert r.status_code == 200
+    assert r.headers.get("x-undo-reversible") == "0"
+    assert "AIGTM_JOURNAL_KEY" in r.headers.get("x-undo-note", "") or "journal" in r.headers.get("x-undo-note", "").lower()

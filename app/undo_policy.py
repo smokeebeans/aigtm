@@ -49,7 +49,7 @@ RULES = [
     ("POST", r"/api/plan/generate", "Generated a plan", None, None),
     ("POST", r"/api/members", "Added a team member", None, None),
     ("PATCH", r"/api/members/[^/]+", "Renamed a team member", None, None),
-    ("POST", r"/api/members/[^/]+/password", "Changed a password", BLOCKED, "Password changes cannot be undone."),
+    ("POST", r"/api/members/[^/]+/password", "Changed a team member's password", None, None),
     ("DELETE", r"/api/members/[^/]+", "Removed a team member", None, None),
     ("POST", r"/api/retention/run", "Ran automatic deletion", BLOCKED, "Automatic deletion cannot be undone."),
     ("PUT", r"/api/delivery/settings", "Saved delivery settings", None, None),
@@ -102,6 +102,8 @@ def permission_for(kinds):
     """The permission needed to undo a batch: reviewers for briefs and handovers, owners for settings."""
     if kinds & {"brief", "handover"}:
         return "approve"
+    if kinds & {"membership", "user", "password"}:
+        return "members"
     if "tenant" in kinds:
         return "configure"
     return "write"

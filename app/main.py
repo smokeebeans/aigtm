@@ -89,6 +89,17 @@ def ai_error(request, exc):
     return JSONResponse({"detail": str(exc)}, status_code=503)
 
 
+def _password_change(uid, write):
+    """Journal a password change so Undo can restore the old one. Needs AIGTM_JOURNAL_KEY; without it the change is not undoable."""
+    tids = [m["tenant_id"] for m in db.query("SELECT tenant_id FROM memberships WHERE user_id=?", (uid,))]
+    if not db.journal_key_configured():
+        db.mark_irreversible("Password changes cannot be undone until the journal key (AIGTM_JOURNAL_KEY) is set.", tids[0] if tids else None)
+        write()
+        return
+    with db.journaled("password", tids[0] if tids else None, uid, "password"):
+        write()
+
+
 def ctx(request, need_tenant=True):
     c = auth.current(request, need_tenant)
     db.bind_actor(c.user)
@@ -254,7 +265,7 @@ def update_me(request: Request, p: dict = Body(...)):
     if p.get("new_password"):
         if CP.password_problem(p["new_password"]):
             raise HTTPException(400, "New password: " + CP.password_problem(p["new_password"]))
-        db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["new_password"]), u["id"]))
+        _password_change(u["id"], lambda: db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["new_password"]), u["id"])))
         db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (u["id"], c.token))  # sign out other devices
     return {"ok": True}
 
@@ -882,7 +893,7 @@ def set_member_password(request: Request, uid: str, p: dict = Body(...)):
         raise HTTPException(403, "This person also belongs to a workspace you don't administer; they must reset their own password")
     if CP.password_problem(p.get("password")):
         raise HTTPException(400, "Password: " + CP.password_problem(p.get("password")))
-    db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["password"]), uid))
+    _password_change(uid, lambda: db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["password"]), uid)))
     db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
     db.audit(c.tid, c.user, "member_password_set", None, uid, {})
     return {"ok": True}
