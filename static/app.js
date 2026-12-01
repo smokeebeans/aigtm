@@ -57,6 +57,12 @@ async function api(path, opts = {}) {
   const o = { method: opts.method || "GET", credentials: "same-origin", headers: { "x-aigtm": "1" } };
   if (opts.body !== undefined) { o.headers["content-type"] = "application/json"; o.body = JSON.stringify(opts.body); }
   const r = await fetch(path, o);
+  if (o.method !== "GET") {
+    // Every change the server made is journaled under one action; the toast offers to undo it.
+    const id = r.headers.get("x-undo-batch");
+    const dec = (k) => { try { return decodeURIComponent(r.headers.get(k) || ""); } catch (e) { return ""; } };
+    S.pendingUndo = id ? { id, reversible: r.headers.get("x-undo-reversible") === "1", note: dec("x-undo-note"), label: dec("x-undo-label") } : null;
+  }
   let data = null;
   try { data = await r.json(); } catch (e) { data = null; }
   if (r.status === 401) { S.me = null; render(); throw new Error("Please sign in"); }
@@ -70,8 +76,15 @@ let toastTimer;
 function toast(msg, err) {
   let t = document.querySelector(".toast");
   if (!t) { t = document.createElement("div"); document.body.appendChild(t); }
+  const u = err ? null : S.pendingUndo; S.pendingUndo = null;
   t.className = "toast" + (err ? " err" : ""); t.textContent = msg;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), err ? 6000 : 3000);
+  if (u) {
+    const redo = u.label.startsWith("Undid:");
+    t.innerHTML = `<div>${esc(msg)}</div><div class="row" style="margin-top:6px;gap:8px">${u.reversible
+      ? `<button class="btn sm" data-act="undobatch" data-id="${u.id}" data-label="${esc(u.label)}">${redo ? "↷ Redo" : "↶ Undo"}</button>`
+      : ""}${u.note ? `<span class="small">${esc(u.note)}</span>` : ""}</div>`;
+  }
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), err ? 6000 : (u ? 12000 : 3000));
 }
 async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message, true); } }
 
@@ -133,6 +146,7 @@ const NAV = [
     ["accounts", "Accounts", 4], ["people", "Decision makers", 5], ["scoring", "Scoring", 6],
     ["leads", "Leads", 7], ["approvals", "Human approval · EvolvWorks", 8], ["handover", "Sales handover", 9]]],
   ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation & overview", "⇄"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
+  ["Audit", [["activity", "Activity & undo", "↶"]]],
 ];
 
 window.addEventListener("hashchange", route);
@@ -542,13 +556,6 @@ function signalCard(s) {
     ${(s.pipeline || []).length ? `<details style="margin-top:8px"><summary>How this signal was processed (${s.pipeline.length} steps)</summary><ol class="small muted" style="margin:6px 0;padding-left:18px">${s.pipeline.map((p) => `<li><b style="color:var(--text)">${esc(p.step)}</b>: ${esc(p.detail)}</li>`).join("")}</ol></details>` : ""}
     ${s.status === "filtered" ? `<div class="small" style="color:var(--warn);margin-top:6px">Set aside: ${esc(s.filtered_reason || "outside the scan configuration")}</div>` : ""}
     ${c.reasons ? `<details style="margin-top:8px"><summary>Why “${esc(c.class)}” (evidence score ${c.score})</summary><ul class="small muted">${c.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : ""}
-    ${can("write") ? `<div class="row" style="margin-top:10px">
-      <button class="btn sm ok" data-act="verifysig" data-id="${s.id}">✓ Verified</button>
-      <button class="btn sm bad" data-act="conflictsig" data-id="${s.id}">Conflicting</button>
-      <button class="btn sm" data-act="fixcompany" data-id="${s.id}" data-v="${esc(s.company)}">Set company</button>
-      <button class="btn sm" data-act="sigopp" data-id="${s.id}">→ Opportunity</button>
-      <button class="btn sm" data-act="pin" data-id="${s.id}" data-v="${s.pinned ? 0 : 1}">${s.pinned ? "★ Unpin" : "☆ Pin"}</button>
-      <button class="btn sm" data-act="dismiss" data-id="${s.id}">Dismiss</button></div>` : ""}
   </div>`;
 }
 
@@ -859,6 +866,9 @@ PAGES.review = async () => {
   const have = new Set(briefs.map((b) => b.opportunity_id));
   const ready = opps.filter((o) => !have.has(o.id) && o.status !== "Not relevant" && o.status !== "Watch");
   const drafts = briefs.filter((b) => b.status === "draft"), released = briefs.filter((b) => b.status === "released" && !b.delivered_at);
+  const SB = { released: ["acc", "Released"], parked: ["warn", "On hold"], rejected: ["bad", "Rejected"] };
+  const sendBack = briefs.filter((b) => SB[b.status] && !b.handover_id);
+  const sbCount = (st) => sendBack.filter((b) => b.status === st).length;
   const rmOpts = (sel) => `<option value="">Choose RM…</option>` + mem.members.map((m) => `<option value="${m.id}" ${sel === m.id ? "selected" : ""}>${esc(m.name || m.email)} (${esc(m.role)})</option>`).join("");
   return head("Review & release", "Human validation gate: intelligence reaches a relationship manager only after a reviewer checks and releases it.",
     `${can("write") && ready.length ? `<button class="btn" data-act="prepareall">Prepare ${ready.length} brief${ready.length === 1 ? "" : "s"}</button>` : ""}
@@ -875,8 +885,71 @@ PAGES.review = async () => {
       ${briefBody(b)}
       ${can("approve") ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="releasebrief" data-id="${b.id}">✓ Validate and release to RM</button><span class="small faint">Released items go to the RM's inbox and the next newsletter.</span></div>` : ""}
     </div>`).join("") : emptyCard("Nothing awaiting review", ready.length ? "Click “Prepare briefs” to turn opportunities into intelligence briefs." : "New opportunities appear here once signals are found and qualified.")) +
-    `<h2 style="margin-top:16px">Released, waiting for the newsletter (${released.length})</h2>` +
-    (released.length ? `<div class="card">${can("approve") ? `<div class="row" style="margin-bottom:8px"><button class="btn sm" data-act="returnall" data-ids="${released.map((b) => b.id).join(",")}">↩ Back to review (all ${released.length})</button></div>` : ""}<table><tr><th>Intelligence</th><th>RM</th><th>Released by</th><th>When</th><th></th></tr>${released.map((b) => `<tr><td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td><td class="small">${esc(b.rm_name || b.rm_email)}</td><td class="small">${esc(b.reviewer)}</td><td class="small">${ago(b.released_at)}</td><td>${can("approve") ? `<button class="btn sm" data-act="returnreview" data-id="${b.id}">↩ Back to review</button>` : ""}</td></tr>`).join("")}</table></div>` : `<p class="muted small">None. Everything released has been sent.</p>`);
+    `<h2 style="margin-top:16px">Send back to Review & release (${sendBack.length})</h2>` +
+    (sendBack.length ? `<div class="card" id="sb">
+      <div class="grid g4" style="margin-bottom:12px">
+        <div class="card kpi"><div class="l">Released, not emailed yet</div><div class="v">${sbCount("released")}</div></div>
+        <div class="card kpi"><div class="l">On hold by RM</div><div class="v" style="color:var(--warn)">${sbCount("parked")}</div></div>
+        <div class="card kpi"><div class="l">Rejected by RM</div><div class="v" style="color:var(--bad)">${sbCount("rejected")}</div></div>
+        <div class="card kpi"><div class="l">Ticked to send back</div><div class="v" id="sb_n">0</div></div>
+      </div>
+      <div class="row between" style="margin-bottom:8px">
+        <div class="row"><label class="small"><input type="checkbox" id="sb_all"> Select all shown</label>
+          <select id="sb_f" style="width:auto"><option value="">All</option><option value="released">Released</option><option value="parked">On hold</option><option value="rejected">Rejected</option></select></div>
+        ${can("approve") ? `<button class="btn primary" id="sb_go" data-act="returnselected" disabled>↩ Send selected back to review</button>` : ""}
+      </div>
+      <table><tr><th></th><th>Intelligence</th><th>RM</th><th>Status</th><th>RM answer</th><th>When</th></tr>
+      ${sendBack.map((b) => `<tr class="sb_row" data-st="${b.status}"><td>${can("approve") ? `<input type="checkbox" class="sb_c" value="${b.id}">` : ""}</td>
+        <td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td>
+        <td class="small">${esc(b.rm_name || b.rm_email || "")}</td>
+        <td>${P(SB[b.status][0], SB[b.status][1])}</td>
+        <td class="small">${b.response ? esc(b.response.label || b.response.action || "") + (b.response.note ? `<div class="faint">${esc(b.response.note)}</div>` : "") : `<span class="faint">—</span>`}</td>
+        <td class="small">${ago((b.response && b.response.at) || b.released_at)}</td></tr>`).join("")}
+      </table>
+      <div class="small faint" style="margin-top:8px">Nothing is emailed by this. Each item is checked again before it reaches an RM.</div></div>` : `<p class="muted small">No released, on-hold or rejected intelligence.</p>`);
+};
+
+PAGES.activity = async () => {
+  const d = await api("/api/activity?limit=200");
+  const rows = d.items;
+  const when = (t) => new Date(t * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+  const row = (i) => {
+    const redo = i.label.startsWith("Undid:");
+    let status, button = "";
+    if (i.reverted_at) status = P("line", "Undone by " + (i.reverted_by || "someone"));
+    else if (!i.reversible) status = P("bad", "Cannot be undone");
+    else status = P(redo ? "info" : "ok", redo ? "Undo applied" : "Done");
+    if (!i.reverted_at) {
+      button = i.reversible
+        ? `<button class="btn sm" data-act="undobatch" data-id="${i.id}" data-label="${esc(i.label)}">${redo ? "↷ Redo" : "↶ Undo"}</button>`
+        : `<button class="btn sm" disabled title="${esc(i.note || "")}">↶ Undo</button>`;
+    }
+    return `<tr><td class="small">${when(i.at)}</td><td class="small">${esc(i.actor || "system")}</td>
+      <td><b>${esc(i.label)}</b>${i.note ? `<div class="small faint">${esc(i.note)}</div>` : ""}</td>
+      <td class="num">${i.changes}</td><td>${status}</td><td>${button}</td></tr>`;
+  };
+  return head("Activity & undo", "Every change made in the app, newest first. Undo puts the items back to how they were before that action. If a later action changed the same item, undo that one first.", "") +
+    (rows.length
+      ? `<div class="card"><table><tr><th>When</th><th>Who</th><th>Action</th><th>Items changed</th><th>Status</th><th></th></tr>${rows.map(row).join("")}</table></div>`
+      : emptyCard("Nothing yet", "Changes you make in the app appear here, with an undo button."));
+};
+
+AFTER.review = () => {
+  const f = document.getElementById("sb_f"); if (!f) return;
+  const rows = () => [...document.querySelectorAll(".sb_row")];
+  const refresh = () => {
+    const n = document.querySelectorAll(".sb_c:checked").length, go = document.getElementById("sb_go");
+    document.getElementById("sb_n").textContent = n;
+    if (go) { go.disabled = n === 0; go.textContent = n ? `↩ Send ${n} selected back to review` : "↩ Send selected back to review"; }
+  };
+  const shown = (r) => r.style.display !== "none";
+  f.onchange = () => {
+    rows().forEach((r) => { const on = !f.value || r.dataset.st === f.value; r.style.display = on ? "" : "none"; if (!on) { const c = r.querySelector(".sb_c"); if (c) c.checked = false; } });
+    document.getElementById("sb_all").checked = false; refresh();
+  };
+  document.getElementById("sb_all").onchange = (e) => { rows().filter(shown).forEach((r) => { const c = r.querySelector(".sb_c"); if (c) c.checked = e.target.checked; }); refresh(); };
+  document.querySelectorAll(".sb_c").forEach((c) => (c.onchange = refresh));
+  refresh();
 };
 
 async function allocQueue() {
@@ -1344,16 +1417,18 @@ const ACT = {
     if (!note) return;
     await post(`/api/handovers/${el.dataset.id}/approve`, { note }); toast("Handover card approved"); render();
   }),
-  returnall: (el) => guard(async () => {
-    const ids = el.dataset.ids.split(",").filter(Boolean);
-    if (!confirm(`Move ${ids.length} released item(s) back to Review & release? None will reach the RM until you release them again.`)) return;
-    let done = 0; const failed = [];
-    for (const id of ids) { try { await post(`/api/briefs/${id}/return-to-review`, {}); done++; } catch (e) { failed.push(id); } }
-    toast(`${done} moved back to review${failed.length ? `, ${failed.length} failed` : ""}`, failed.length > 0); render();
+  returnselected: () => guard(async () => {
+    const ids = [...document.querySelectorAll(".sb_c:checked")].map((c) => c.value);
+    if (!ids.length) return toast("Tick at least one item first", true);
+    if (!confirm(`Move ${ids.length} item(s) back to Review & release? None will reach an RM until you release them again.`)) return;
+    const r = await post("/api/briefs/return-to-review-bulk", { ids });
+    toast(`${r.moved} moved back to review${r.skipped.length ? `, ${r.skipped.length} skipped` : ""}`, r.skipped.length > 0); render();
   }),
-  returnreview: (el) => guard(async () => {
-    if (!confirm("Move this back to Review & release? It will not reach the RM until you release it again.")) return;
-    await post(`/api/briefs/${el.dataset.id}/return-to-review`, {}); toast("Moved back to Review & release"); render();
+  undobatch: (el) => guard(async () => {
+    const redo = (el.dataset.label || "").startsWith("Undid:");
+    if (!confirm(redo ? "Redo this action?" : "Undo this action? The items go back to how they were before it. If a later action changed the same items, undo that one first.")) return;
+    const r = await post(`/api/undo/${el.dataset.id}`);
+    toast(redo ? "Redone" : `Undone: ${r.label}`); render();
   }),
   prepareall: () => guard(async () => { const r = await post("/api/briefs/prepare"); toast(`${r.prepared} brief${r.prepared === 1 ? "" : "s"} ready for review`); render(); }),
   releasebrief: (el) => guard(async () => {

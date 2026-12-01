@@ -479,19 +479,27 @@ def withhold(tenant, user, brief_id, note):
     db.audit(tenant["id"], user, "brief_withheld", "brief", brief_id, {"note": note})
 
 
+SEND_BACK_STATUSES = ("released", "parked", "rejected")
+
+
 def return_to_review(tenant, user, brief_id, note=""):
-    """Move a released brief back to Review & release, so it can be validated and released again.
-    Only allowed before the RM has been emailed (delivered_at is set when the email goes out)."""
+    """Move a brief back to Review & release so it can be validated and released again.
+    Released briefs: only before the RM has been emailed (delivered_at is set when the email goes out).
+    On-hold and rejected briefs: always allowed, the RM's answer stays on the record."""
     tid = tenant["id"]
     b = db.get(tid, brief_id, "brief")
     if not b:
         raise ValueError("Brief not found")
-    if b["status"] != "released":
-        raise ValueError("Only released intelligence can go back to review")
-    if b.get("delivered_at"):
+    if b["status"] not in SEND_BACK_STATUSES:
+        raise ValueError("Only released, on-hold or rejected intelligence can go back to review")
+    if b.get("handover_id"):
+        raise ValueError("Handover cards are not intelligence briefs and cannot go back to review")
+    if b["status"] == "released" and b.get("delivered_at"):
         raise ValueError("This brief has already been emailed to the RM and cannot go back to review")
-    db.update(tid, brief_id, {"released_at": None, "reviewer": None,
-                              "history": _hist(b, "returned to review", user["email"], note or "returned from release")}, status="draft")
+    label = {"released": "returned from release", "parked": "RM put on hold; returned to review",
+             "rejected": "RM rejected; returned to review"}[b["status"]]
+    db.update(tid, brief_id, {"released_at": None, "reviewer": None, "delivered_at": None,
+                              "history": _hist(b, "returned to review", user["email"], note or label)}, status="draft")
     db.audit(tid, user, "brief_returned_to_review", "brief", brief_id, {"note": note})
     return db.get(tid, brief_id)
 

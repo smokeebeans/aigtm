@@ -7,6 +7,7 @@ import json
 import threading
 import time
 import traceback
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 
 from . import db
@@ -35,7 +36,8 @@ def start(tenant_id, jtype, fn, *args, **kwargs):
         finally:
             _running.pop(jid, None)
 
-    _running[jid] = _pool.submit(run)
+    # Run the job with the caller's context, so its writes are journaled under the action that started it.
+    _running[jid] = _pool.submit(contextvars.copy_context().run, run)
     return jid
 
 
