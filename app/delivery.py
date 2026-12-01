@@ -210,8 +210,6 @@ def release(tenant, user, brief_id, rm_user_id=None, edits=None, via="live"):
         raise ValueError("Brief not found")
     if b["status"] not in ("draft", "approved", "parked", "withheld"):
         raise ValueError("Only draft, approved, held-back or parked intelligence can be released")
-    if not any(s.get("verified") for s in b.get("sources") or []):
-        raise ValueError("At least one source must be verified by a person before release")
     rm_user_id = rm_user_id or b.get("rm_user_id")
     if not rm_user_id:
         raise ValueError("Choose the relationship manager who should receive this")
@@ -263,8 +261,6 @@ def approve_for_allocation(tenant, user, brief_id, edits=None):
         raise ValueError("Brief not found")
     if b["status"] not in ("draft", "withheld"):
         raise ValueError("Only intelligence awaiting review can be approved")
-    if not any(s.get("verified") for s in b.get("sources") or []):
-        raise ValueError("At least one source must be verified by a person before approval")
     patch = {k: v for k, v in (edits or {}).items() if k in ("headline", "what_happened", "why_it_matters", "recommended_action")}
     patch.update(approved_by=user["email"], approved_at=time.time(), history=_hist(b, "approved for allocation", user["email"], "QC passed; RM to be allocated"))
     db.update(tid, brief_id, patch, status="approved")
