@@ -132,3 +132,49 @@ def test_external_send_is_marked_not_recallable():
 def test_deletion_marked_blocked():
     from app import undo_policy as UP
     assert UP.describe("DELETE", "/api/workspaces/t_x")[1] == UP.BLOCKED
+
+
+def test_add_member_then_undo_removes_membership():
+    email = "undo-member-%d@example.com" % time.time_ns()
+    r = C.post("/api/members", json={"email": email, "role": "viewer", "password": "Initial-pass-123", "name": "Undo Member"}, headers=H)
+    bid = batch_of(r)
+    uid = db.one("SELECT id FROM users WHERE email=?", (email,))["id"]
+    assert db.one("SELECT role FROM memberships WHERE user_id=? AND tenant_id=?", (uid, TID)) is not None
+    assert undo(bid).status_code == 200
+    assert db.one("SELECT role FROM memberships WHERE user_id=? AND tenant_id=?", (uid, TID)) is None
+
+
+def test_remove_member_then_undo_restores_membership():
+    email = "undo-remove-%d@example.com" % time.time_ns()
+    C.post("/api/members", json={"email": email, "role": "analyst", "password": "Initial-pass-123"}, headers=H)
+    uid = db.one("SELECT id FROM users WHERE email=?", (email,))["id"]
+    bid = batch_of(C.delete("/api/members/%s" % uid, headers=H))
+    assert db.one("SELECT role FROM memberships WHERE user_id=? AND tenant_id=?", (uid, TID)) is None
+    assert undo(bid).status_code == 200
+    assert db.one("SELECT role FROM memberships WHERE user_id=? AND tenant_id=?", (uid, TID))["role"] == "analyst"
+
+
+def test_rename_member_then_undo():
+    email = "undo-rename-%d@example.com" % time.time_ns()
+    C.post("/api/members", json={"email": email, "role": "viewer", "password": "Initial-pass-123", "name": "Before Name"}, headers=H)
+    uid = db.one("SELECT id FROM users WHERE email=?", (email,))["id"]
+    bid = batch_of(C.patch("/api/members/%s" % uid, json={"name": "After Name"}, headers=H))
+    assert db.one("SELECT name FROM users WHERE id=?", (uid,))["name"] == "After Name"
+    assert undo(bid).status_code == 200
+    assert db.one("SELECT name FROM users WHERE id=?", (uid,))["name"] == "Before Name"
+
+
+def test_password_hash_never_in_journal():
+    rows = db.query("SELECT before, after FROM undo_changes WHERE tbl='users'")
+    assert rows and all("pw_hash" not in (r["before"] or "") and "pw_hash" not in (r["after"] or "") for r in rows)
+
+
+def test_workspace_reset_then_undo_restores_records():
+    acc = make_account()
+    before_ids = {r["id"] for r in db.query("SELECT id FROM records WHERE tenant_id=?", (TID,))}
+    r = C.post("/api/workspaces/reset", json={"confirm_name": db.get_tenant(TID)["name"]}, headers=H)
+    bid = batch_of(r)
+    assert db.get(TID, acc["id"]) is None
+    assert undo(bid).status_code == 200
+    after_ids = {r["id"] for r in db.query("SELECT id FROM records WHERE tenant_id=?", (TID,))}
+    assert before_ids <= after_ids

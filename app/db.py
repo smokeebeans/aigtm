@@ -11,6 +11,7 @@ import time
 import uuid
 
 import contextvars
+from contextlib import contextmanager
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 SQLITE_PATH = os.environ.get("AIGTM_DB", os.path.join(os.path.dirname(os.path.dirname(__file__)), "aigtm.db"))
@@ -314,9 +315,25 @@ _batch = contextvars.ContextVar("undo_batch", default=None)
 
 
 def _raw(tbl, tenant_id, rid):
+    """Snapshot one journaled row. Password hashes are never stored in the journal."""
     if tbl == "tenants":
         return dict(one("SELECT * FROM tenants WHERE id=?", (rid,)) or {}) or None
+    if tbl == "users":
+        r = one("SELECT id, email, name, created_at FROM users WHERE id=?", (rid,))
+        return dict(r) if r else None
+    if tbl == "memberships":
+        uid, tid = rid.split("|", 1)
+        r = one("SELECT * FROM memberships WHERE user_id=? AND tenant_id=?", (uid, tid))
+        return dict(r) if r else None
     return dict(one("SELECT * FROM records WHERE tenant_id=? AND id=?", (tenant_id, rid)) or {}) or None
+
+
+@contextmanager
+def journaled(tbl, tenant_id, rid, kind=None):
+    """Wrap a raw write so its before and after state are journaled."""
+    before = _raw(tbl, tenant_id, rid)
+    yield
+    _journal(tenant_id, tbl, rid, kind or tbl, before, _raw(tbl, tenant_id, rid))
 
 
 def begin_batch(label, method="", path="", reversible=True, note=None):
@@ -398,6 +415,18 @@ def activity(tenant_id, limit=100):
 
 
 def _restore(tbl, tenant_id, rid, row):
+    if tbl == "users":
+        if row is None:
+            execute("DELETE FROM users WHERE id=?", (rid,))
+        else:
+            execute("UPDATE users SET email=?, name=? WHERE id=?", (row["email"], row["name"], rid))
+        return
+    if tbl == "memberships":
+        uid, tid = rid.split("|", 1)
+        execute("DELETE FROM memberships WHERE user_id=? AND tenant_id=?", (uid, tid))
+        if row is not None:
+            execute("INSERT INTO memberships (user_id,tenant_id,role) VALUES (?,?,?)", (row["user_id"], row["tenant_id"], row["role"]))
+        return
     if tbl == "tenants":
         if row is None:
             raise ValueError("Cannot restore a workspace")

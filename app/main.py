@@ -226,8 +226,10 @@ def reset_workspace(request: Request, p: dict = Body(default={})):
         raise HTTPException(403, "Only an owner can reset a workspace")
     if (p.get("confirm_name") or "").strip() != c.tenant["name"]:
         raise HTTPException(400, "Type the workspace name exactly to confirm")
-    n = db.one("SELECT COUNT(*) AS n FROM records WHERE tenant_id=?", (c.tid,))["n"]
-    db.execute("DELETE FROM records WHERE tenant_id=?", (c.tid,))
+    rows = db.query("SELECT id FROM records WHERE tenant_id=?", (c.tid,))
+    n = len(rows)
+    for r in rows:  # one at a time, so each deleted record can be restored by Undo
+        db.delete(c.tid, r["id"])
     db.execute("DELETE FROM jobs WHERE tenant_id=?", (c.tid,))
     db.execute("UPDATE tenants SET is_sample=0 WHERE id=?", (c.tid,))
     db.audit(c.tid, c.user, "workspace_reset", None, None, {"records_deleted": n})
@@ -246,7 +248,9 @@ def update_me(request: Request, p: dict = Body(...)):
         raise HTTPException(400, "Enter a valid email")
     if email != u["email"] and db.one("SELECT id FROM users WHERE email=?", (email,)):
         raise HTTPException(409, "That email is already used")
-    db.execute("UPDATE users SET email=?, name=? WHERE id=?", (email, (p.get("name") or u["name"]).strip(), u["id"]))
+    jtid = c.tid or (db.one("SELECT tenant_id FROM memberships WHERE user_id=? LIMIT 1", (u["id"],)) or {}).get("tenant_id")
+    with db.journaled("users", jtid, u["id"], "user"):
+        db.execute("UPDATE users SET email=?, name=? WHERE id=?", (email, (p.get("name") or u["name"]).strip(), u["id"]))
     if p.get("new_password"):
         if CP.password_problem(p["new_password"]):
             raise HTTPException(400, "New password: " + CP.password_problem(p["new_password"]))
@@ -833,7 +837,7 @@ def add_member(request: Request, p: dict = Body(...)):
             pw = secrets.token_urlsafe(32)
         elif len(pw) < 8:
             raise HTTPException(400, "New users need an initial password of at least 8 characters (share it with them privately)")
-        uid = auth.create_user(email, p.get("name") or email.split("@")[0], pw)
+        uid = auth.create_user(email, p.get("name") or email.split("@")[0], pw, tenant_id=c.tid)
     else:
         uid = u["id"]
     auth.add_member(uid, c.tid, role)
@@ -851,7 +855,8 @@ def rename_member(request: Request, uid: str, p: dict = Body(...)):
         raise HTTPException(400, "Enter a name")
     if not db.one("SELECT role FROM memberships WHERE user_id=? AND tenant_id=?", (uid, c.tid)):
         raise HTTPException(404, "Not a member of this workspace")
-    db.execute("UPDATE users SET name=? WHERE id=?", (name, uid))
+    with db.journaled("users", c.tid, uid, "user"):
+        db.execute("UPDATE users SET name=? WHERE id=?", (name, uid))
     n = 0
     for kind in ("brief", "dispatch"):
         for r in db.find(c.tid, kind, limit=5000):
@@ -889,7 +894,8 @@ def remove_member(request: Request, uid: str):
     c.need("members")
     if uid == c.user["id"]:
         raise HTTPException(400, "You cannot remove yourself")
-    db.execute("DELETE FROM memberships WHERE user_id=? AND tenant_id=?", (uid, c.tid))
+    with db.journaled("memberships", c.tid, "%s|%s" % (uid, c.tid), "membership"):
+        db.execute("DELETE FROM memberships WHERE user_id=? AND tenant_id=?", (uid, c.tid))
     db.audit(c.tid, c.user, "member_removed", None, uid)
     return {"ok": True}
 
