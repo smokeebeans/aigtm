@@ -859,6 +859,9 @@ PAGES.review = async () => {
   const have = new Set(briefs.map((b) => b.opportunity_id));
   const ready = opps.filter((o) => !have.has(o.id) && o.status !== "Not relevant" && o.status !== "Watch");
   const drafts = briefs.filter((b) => b.status === "draft"), released = briefs.filter((b) => b.status === "released" && !b.delivered_at);
+  const SB = { released: ["acc", "Released"], parked: ["warn", "On hold"], rejected: ["bad", "Rejected"] };
+  const sendBack = briefs.filter((b) => SB[b.status] && !b.handover_id);
+  const sbCount = (st) => sendBack.filter((b) => b.status === st).length;
   const rmOpts = (sel) => `<option value="">Choose RM…</option>` + mem.members.map((m) => `<option value="${m.id}" ${sel === m.id ? "selected" : ""}>${esc(m.name || m.email)} (${esc(m.role)})</option>`).join("");
   return head("Review & release", "Human validation gate: intelligence reaches a relationship manager only after a reviewer checks and releases it.",
     `${can("write") && ready.length ? `<button class="btn" data-act="prepareall">Prepare ${ready.length} brief${ready.length === 1 ? "" : "s"}</button>` : ""}
@@ -875,8 +878,46 @@ PAGES.review = async () => {
       ${briefBody(b)}
       ${can("approve") ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="releasebrief" data-id="${b.id}">✓ Validate and release to RM</button><span class="small faint">Released items go to the RM's inbox and the next newsletter.</span></div>` : ""}
     </div>`).join("") : emptyCard("Nothing awaiting review", ready.length ? "Click “Prepare briefs” to turn opportunities into intelligence briefs." : "New opportunities appear here once signals are found and qualified.")) +
-    `<h2 style="margin-top:16px">Released, waiting for the newsletter (${released.length})</h2>` +
-    (released.length ? `<div class="card">${can("approve") ? `<div class="row" style="margin-bottom:8px"><button class="btn sm" data-act="returnall" data-ids="${released.map((b) => b.id).join(",")}">↩ Back to review (all ${released.length})</button></div>` : ""}<table><tr><th>Intelligence</th><th>RM</th><th>Released by</th><th>When</th><th></th></tr>${released.map((b) => `<tr><td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td><td class="small">${esc(b.rm_name || b.rm_email)}</td><td class="small">${esc(b.reviewer)}</td><td class="small">${ago(b.released_at)}</td><td>${can("approve") ? `<button class="btn sm" data-act="returnreview" data-id="${b.id}">↩ Back to review</button>` : ""}</td></tr>`).join("")}</table></div>` : `<p class="muted small">None. Everything released has been sent.</p>`);
+    `<h2 style="margin-top:16px">Send back to Review & release (${sendBack.length})</h2>` +
+    (sendBack.length ? `<div class="card" id="sb">
+      <div class="grid g4" style="margin-bottom:12px">
+        <div class="card kpi"><div class="l">Released, not emailed yet</div><div class="v">${sbCount("released")}</div></div>
+        <div class="card kpi"><div class="l">On hold by RM</div><div class="v" style="color:var(--warn)">${sbCount("parked")}</div></div>
+        <div class="card kpi"><div class="l">Rejected by RM</div><div class="v" style="color:var(--bad)">${sbCount("rejected")}</div></div>
+        <div class="card kpi"><div class="l">Ticked to send back</div><div class="v" id="sb_n">0</div></div>
+      </div>
+      <div class="row between" style="margin-bottom:8px">
+        <div class="row"><label class="small"><input type="checkbox" id="sb_all"> Select all shown</label>
+          <select id="sb_f" style="width:auto"><option value="">All</option><option value="released">Released</option><option value="parked">On hold</option><option value="rejected">Rejected</option></select></div>
+        ${can("approve") ? `<button class="btn primary" id="sb_go" data-act="returnselected" disabled>↩ Send selected back to review</button>` : ""}
+      </div>
+      <table><tr><th></th><th>Intelligence</th><th>RM</th><th>Status</th><th>RM answer</th><th>When</th></tr>
+      ${sendBack.map((b) => `<tr class="sb_row" data-st="${b.status}"><td>${can("approve") ? `<input type="checkbox" class="sb_c" value="${b.id}">` : ""}</td>
+        <td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td>
+        <td class="small">${esc(b.rm_name || b.rm_email || "")}</td>
+        <td>${P(SB[b.status][0], SB[b.status][1])}</td>
+        <td class="small">${b.response ? esc(b.response.label || b.response.action || "") + (b.response.note ? `<div class="faint">${esc(b.response.note)}</div>` : "") : `<span class="faint">—</span>`}</td>
+        <td class="small">${ago((b.response && b.response.at) || b.released_at)}</td></tr>`).join("")}
+      </table>
+      <div class="small faint" style="margin-top:8px">Nothing is emailed by this. Each item is checked again before it reaches an RM.</div></div>` : `<p class="muted small">No released, on-hold or rejected intelligence.</p>`);
+};
+
+AFTER.review = () => {
+  const f = document.getElementById("sb_f"); if (!f) return;
+  const rows = () => [...document.querySelectorAll(".sb_row")];
+  const refresh = () => {
+    const n = document.querySelectorAll(".sb_c:checked").length, go = document.getElementById("sb_go");
+    document.getElementById("sb_n").textContent = n;
+    if (go) { go.disabled = n === 0; go.textContent = n ? `↩ Send ${n} selected back to review` : "↩ Send selected back to review"; }
+  };
+  const shown = (r) => r.style.display !== "none";
+  f.onchange = () => {
+    rows().forEach((r) => { const on = !f.value || r.dataset.st === f.value; r.style.display = on ? "" : "none"; if (!on) { const c = r.querySelector(".sb_c"); if (c) c.checked = false; } });
+    document.getElementById("sb_all").checked = false; refresh();
+  };
+  document.getElementById("sb_all").onchange = (e) => { rows().filter(shown).forEach((r) => { const c = r.querySelector(".sb_c"); if (c) c.checked = e.target.checked; }); refresh(); };
+  document.querySelectorAll(".sb_c").forEach((c) => (c.onchange = refresh));
+  refresh();
 };
 
 async function allocQueue() {
@@ -1344,16 +1385,12 @@ const ACT = {
     if (!note) return;
     await post(`/api/handovers/${el.dataset.id}/approve`, { note }); toast("Handover card approved"); render();
   }),
-  returnall: (el) => guard(async () => {
-    const ids = el.dataset.ids.split(",").filter(Boolean);
-    if (!confirm(`Move ${ids.length} released item(s) back to Review & release? None will reach the RM until you release them again.`)) return;
-    let done = 0; const failed = [];
-    for (const id of ids) { try { await post(`/api/briefs/${id}/return-to-review`, {}); done++; } catch (e) { failed.push(id); } }
-    toast(`${done} moved back to review${failed.length ? `, ${failed.length} failed` : ""}`, failed.length > 0); render();
-  }),
-  returnreview: (el) => guard(async () => {
-    if (!confirm("Move this back to Review & release? It will not reach the RM until you release it again.")) return;
-    await post(`/api/briefs/${el.dataset.id}/return-to-review`, {}); toast("Moved back to Review & release"); render();
+  returnselected: () => guard(async () => {
+    const ids = [...document.querySelectorAll(".sb_c:checked")].map((c) => c.value);
+    if (!ids.length) return toast("Tick at least one item first", true);
+    if (!confirm(`Move ${ids.length} item(s) back to Review & release? None will reach an RM until you release them again.`)) return;
+    const r = await post("/api/briefs/return-to-review-bulk", { ids });
+    toast(`${r.moved} moved back to review${r.skipped.length ? `, ${r.skipped.length} skipped` : ""}`, r.skipped.length > 0); render();
   }),
   prepareall: () => guard(async () => { const r = await post("/api/briefs/prepare"); toast(`${r.prepared} brief${r.prepared === 1 ? "" : "s"} ready for review`); render(); }),
   releasebrief: (el) => guard(async () => {
