@@ -57,6 +57,12 @@ async function api(path, opts = {}) {
   const o = { method: opts.method || "GET", credentials: "same-origin", headers: { "x-aigtm": "1" } };
   if (opts.body !== undefined) { o.headers["content-type"] = "application/json"; o.body = JSON.stringify(opts.body); }
   const r = await fetch(path, o);
+  if (o.method !== "GET") {
+    // Every change the server made is journaled under one action; the toast offers to undo it.
+    const id = r.headers.get("x-undo-batch");
+    const dec = (k) => { try { return decodeURIComponent(r.headers.get(k) || ""); } catch (e) { return ""; } };
+    S.pendingUndo = id ? { id, reversible: r.headers.get("x-undo-reversible") === "1", note: dec("x-undo-note"), label: dec("x-undo-label") } : null;
+  }
   let data = null;
   try { data = await r.json(); } catch (e) { data = null; }
   if (r.status === 401) { S.me = null; render(); throw new Error("Please sign in"); }
@@ -70,8 +76,15 @@ let toastTimer;
 function toast(msg, err) {
   let t = document.querySelector(".toast");
   if (!t) { t = document.createElement("div"); document.body.appendChild(t); }
+  const u = err ? null : S.pendingUndo; S.pendingUndo = null;
   t.className = "toast" + (err ? " err" : ""); t.textContent = msg;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), err ? 6000 : 3000);
+  if (u) {
+    const redo = u.label.startsWith("Undid:");
+    t.innerHTML = `<div>${esc(msg)}</div><div class="row" style="margin-top:6px;gap:8px">${u.reversible
+      ? `<button class="btn sm" data-act="undobatch" data-id="${u.id}" data-label="${esc(u.label)}">${redo ? "↷ Redo" : "↶ Undo"}</button>`
+      : ""}${u.note ? `<span class="small">${esc(u.note)}</span>` : ""}</div>`;
+  }
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), err ? 6000 : (u ? 12000 : 3000));
 }
 async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message, true); } }
 
@@ -133,6 +146,7 @@ const NAV = [
     ["accounts", "Accounts", 4], ["people", "Decision makers", 5], ["scoring", "Scoring", 6],
     ["leads", "Leads", 7], ["approvals", "Human approval · EvolvWorks", 8], ["handover", "Sales handover", 9]]],
   ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation & overview", "⇄"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
+  ["Audit", [["activity", "Activity & undo", "↶"]]],
 ];
 
 window.addEventListener("hashchange", route);
@@ -542,13 +556,6 @@ function signalCard(s) {
     ${(s.pipeline || []).length ? `<details style="margin-top:8px"><summary>How this signal was processed (${s.pipeline.length} steps)</summary><ol class="small muted" style="margin:6px 0;padding-left:18px">${s.pipeline.map((p) => `<li><b style="color:var(--text)">${esc(p.step)}</b>: ${esc(p.detail)}</li>`).join("")}</ol></details>` : ""}
     ${s.status === "filtered" ? `<div class="small" style="color:var(--warn);margin-top:6px">Set aside: ${esc(s.filtered_reason || "outside the scan configuration")}</div>` : ""}
     ${c.reasons ? `<details style="margin-top:8px"><summary>Why “${esc(c.class)}” (evidence score ${c.score})</summary><ul class="small muted">${c.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : ""}
-    ${can("write") ? `<div class="row" style="margin-top:10px">
-      <button class="btn sm ok" data-act="verifysig" data-id="${s.id}">✓ Verified</button>
-      <button class="btn sm bad" data-act="conflictsig" data-id="${s.id}">Conflicting</button>
-      <button class="btn sm" data-act="fixcompany" data-id="${s.id}" data-v="${esc(s.company)}">Set company</button>
-      <button class="btn sm" data-act="sigopp" data-id="${s.id}">→ Opportunity</button>
-      <button class="btn sm" data-act="pin" data-id="${s.id}" data-v="${s.pinned ? 0 : 1}">${s.pinned ? "★ Unpin" : "☆ Pin"}</button>
-      <button class="btn sm" data-act="dismiss" data-id="${s.id}">Dismiss</button></div>` : ""}
   </div>`;
 }
 
@@ -900,6 +907,31 @@ PAGES.review = async () => {
         <td class="small">${ago((b.response && b.response.at) || b.released_at)}</td></tr>`).join("")}
       </table>
       <div class="small faint" style="margin-top:8px">Nothing is emailed by this. Each item is checked again before it reaches an RM.</div></div>` : `<p class="muted small">No released, on-hold or rejected intelligence.</p>`);
+};
+
+PAGES.activity = async () => {
+  const d = await api("/api/activity?limit=200");
+  const rows = d.items;
+  const when = (t) => new Date(t * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+  const row = (i) => {
+    const redo = i.label.startsWith("Undid:");
+    let status, button = "";
+    if (i.reverted_at) status = P("line", "Undone by " + (i.reverted_by || "someone"));
+    else if (!i.reversible) status = P("bad", "Cannot be undone");
+    else status = P(redo ? "info" : "ok", redo ? "Undo applied" : "Done");
+    if (!i.reverted_at) {
+      button = i.reversible
+        ? `<button class="btn sm" data-act="undobatch" data-id="${i.id}" data-label="${esc(i.label)}">${redo ? "↷ Redo" : "↶ Undo"}</button>`
+        : `<button class="btn sm" disabled title="${esc(i.note || "")}">↶ Undo</button>`;
+    }
+    return `<tr><td class="small">${when(i.at)}</td><td class="small">${esc(i.actor || "system")}</td>
+      <td><b>${esc(i.label)}</b>${i.note ? `<div class="small faint">${esc(i.note)}</div>` : ""}</td>
+      <td class="num">${i.changes}</td><td>${status}</td><td>${button}</td></tr>`;
+  };
+  return head("Activity & undo", "Every change made in the app, newest first. Undo puts the items back to how they were before that action. If a later action changed the same item, undo that one first.", "") +
+    (rows.length
+      ? `<div class="card"><table><tr><th>When</th><th>Who</th><th>Action</th><th>Items changed</th><th>Status</th><th></th></tr>${rows.map(row).join("")}</table></div>`
+      : emptyCard("Nothing yet", "Changes you make in the app appear here, with an undo button."));
 };
 
 AFTER.review = () => {
@@ -1391,6 +1423,12 @@ const ACT = {
     if (!confirm(`Move ${ids.length} item(s) back to Review & release? None will reach an RM until you release them again.`)) return;
     const r = await post("/api/briefs/return-to-review-bulk", { ids });
     toast(`${r.moved} moved back to review${r.skipped.length ? `, ${r.skipped.length} skipped` : ""}`, r.skipped.length > 0); render();
+  }),
+  undobatch: (el) => guard(async () => {
+    const redo = (el.dataset.label || "").startsWith("Undid:");
+    if (!confirm(redo ? "Redo this action?" : "Undo this action? The items go back to how they were before it. If a later action changed the same items, undo that one first.")) return;
+    const r = await post(`/api/undo/${el.dataset.id}`);
+    toast(redo ? "Redone" : `Undone: ${r.label}`); render();
   }),
   prepareall: () => guard(async () => { const r = await post("/api/briefs/prepare"); toast(`${r.prepared} brief${r.prepared === 1 ? "" : "s"} ready for review`); render(); }),
   releasebrief: (el) => guard(async () => {

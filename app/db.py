@@ -10,6 +10,8 @@ import threading
 import time
 import uuid
 
+import contextvars
+
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
 SQLITE_PATH = os.environ.get("AIGTM_DB", os.path.join(os.path.dirname(os.path.dirname(__file__)), "aigtm.db"))
 IS_PG = DATABASE_URL.startswith("postgres")
@@ -114,6 +116,15 @@ SCHEMA = [
         id TEXT PRIMARY KEY, tenant_id TEXT, user_id TEXT, user_email TEXT,
         action TEXT, kind TEXT, record_id TEXT, detail TEXT, at REAL)""",
     "CREATE INDEX IF NOT EXISTS ix_audit_t ON audit (tenant_id, at)",
+    """CREATE TABLE IF NOT EXISTS undo_batches (
+        id TEXT PRIMARY KEY, tenant_id TEXT, label TEXT, actor TEXT, method TEXT, path TEXT,
+        at REAL, reversible INTEGER DEFAULT 1, note TEXT, status TEXT DEFAULT 'done',
+        reverted_at REAL, reverted_by TEXT)""",
+    "CREATE INDEX IF NOT EXISTS ix_undo_t ON undo_batches (tenant_id, at)",
+    """CREATE TABLE IF NOT EXISTS undo_changes (
+        id TEXT PRIMARY KEY, batch_id TEXT, tenant_id TEXT, tbl TEXT, record_id TEXT, kind TEXT,
+        before TEXT, after TEXT, at REAL)""",
+    "CREATE INDEX IF NOT EXISTS ix_undo_c ON undo_changes (batch_id)",
     """CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, type TEXT, status TEXT,
         progress TEXT, result TEXT, error TEXT, created_at REAL, finished_at REAL)""",
@@ -143,10 +154,12 @@ def get_tenant(tid):
 
 
 def save_tenant_config(tid, config, name=None):
+    before = _raw("tenants", tid, tid)
     if name:
         execute("UPDATE tenants SET config=?, name=? WHERE id=?", (json.dumps(config), name, tid))
     else:
         execute("UPDATE tenants SET config=? WHERE id=?", (json.dumps(config), tid))
+    _journal(tid, "tenants", tid, "tenant", before, _raw("tenants", tid, tid))
 
 
 def create_tenant(name, slug, config, is_sample=False):
@@ -188,6 +201,7 @@ def put(tenant_id, kind, data, parent_id=None, account_id=None, status=None, ded
         " VALUES (?,?,?,?,?,?,?,?,?,?)",
         (rid, tenant_id, kind, parent_id, account_id, status, dedup_key, json.dumps(body), t, t),
     )
+    _journal(tenant_id, "records", rid, kind, None, _raw("records", tenant_id, rid))
     return get(tenant_id, rid), True
 
 
@@ -217,12 +231,16 @@ def update(tenant_id, rid, patch=None, status=None, account_id=None, parent_id=N
         sets.append("parent_id=?")
         params.append(parent_id)
     params += [tenant_id, rid]
+    before = _raw("records", tenant_id, rid)
     execute("UPDATE records SET " + ",".join(sets) + " WHERE tenant_id=? AND id=?", tuple(params))
+    _journal(tenant_id, "records", rid, cur.get("kind"), before, _raw("records", tenant_id, rid))
     return get(tenant_id, rid)
 
 
 def delete(tenant_id, rid):
+    before = _raw("records", tenant_id, rid)
     execute("DELETE FROM records WHERE tenant_id=? AND id=?", (tenant_id, rid))
+    _journal(tenant_id, "records", rid, (before or {}).get("kind"), before, None)
 
 
 def find(tenant_id, kind, account_id=None, parent_id=None, status=None, limit=500, order="created_at DESC"):
@@ -254,6 +272,7 @@ def find_by_dedup(tenant_id, kind, key):
 
 
 def purge_older_than(tenant_id, kinds, cutoff):
+    mark_irreversible("Old records were deleted automatically. Deleted records cannot be restored.")
     for k in kinds:
         execute("DELETE FROM records WHERE tenant_id=? AND kind=? AND updated_at<?", (tenant_id, k, cutoff))
 
@@ -285,3 +304,142 @@ def bump_usage(tenant_id, field, n=1):
 def get_usage(tenant_id):
     r = one("SELECT * FROM usage WHERE tenant_id=? AND month=?", (tenant_id, month()))
     return r or {"ai_calls": 0, "fetches": 0, "month": month()}
+
+
+# ---------- undo journal ----------
+# Every write made while a request (or the background job it started) is running is recorded here with the
+# item's state before and after. Undo puts the earliest saved state back, unless a later change touched the item.
+
+_batch = contextvars.ContextVar("undo_batch", default=None)
+
+
+def _raw(tbl, tenant_id, rid):
+    if tbl == "tenants":
+        return dict(one("SELECT * FROM tenants WHERE id=?", (rid,)) or {}) or None
+    return dict(one("SELECT * FROM records WHERE tenant_id=? AND id=?", (tenant_id, rid)) or {}) or None
+
+
+def begin_batch(label, method="", path="", reversible=True, note=None):
+    """Start journaling for one request. The batch row is only written when the first change happens."""
+    b = {"id": new_id("u_"), "label": label, "method": method, "path": path, "actor": None,
+         "reversible": reversible, "note": note, "created": False}
+    _batch.set(b)
+    return b
+
+
+def current_batch():
+    return _batch.get()
+
+
+def bind_actor(user):
+    b = _batch.get()
+    if not b or not user:
+        return
+    b["actor"] = user.get("email")
+    if b["created"]:
+        execute("UPDATE undo_batches SET actor=? WHERE id=?", (b["actor"], b["id"]))
+
+
+def mark_irreversible(reason):
+    b = _batch.get()
+    if b:
+        b["reversible"] = False
+        b["note"] = reason
+        if b["created"]:
+            execute("UPDATE undo_batches SET reversible=0, note=? WHERE id=?", (reason, b["id"]))
+
+
+def relabel_current(label):
+    b = _batch.get()
+    if b:
+        b["label"] = label
+        if b["created"]:
+            execute("UPDATE undo_batches SET label=? WHERE id=?", (label, b["id"]))
+
+
+def _journal(tenant_id, tbl, rid, kind, before, after):
+    b = _batch.get()
+    if not b or before == after:
+        return
+    if not b["created"]:
+        execute(
+            "INSERT INTO undo_batches (id,tenant_id,label,actor,method,path,at,reversible,note,status)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (b["id"], tenant_id, b["label"], b["actor"] or "system", b["method"], b["path"], now(),
+             1 if b["reversible"] else 0, b["note"], "done"),
+        )
+        b["created"] = True
+    execute(
+        "INSERT INTO undo_changes (id,batch_id,tenant_id,tbl,record_id,kind,before,after,at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (new_id("c_"), b["id"], tenant_id, tbl, rid, kind,
+         json.dumps(before, default=str) if before is not None else None,
+         json.dumps(after, default=str) if after is not None else None, now()),
+    )
+
+
+def _canon(row):
+    return json.dumps(row, sort_keys=True, default=str) if row is not None else "null"
+
+
+def batch_info(tenant_id, bid):
+    r = one("SELECT * FROM undo_batches WHERE id=? AND tenant_id=?", (bid, tenant_id))
+    return dict(r) if r else None
+
+
+def batch_kinds(bid):
+    return {r["kind"] for r in query("SELECT DISTINCT kind FROM undo_changes WHERE batch_id=?", (bid,))}
+
+
+def activity(tenant_id, limit=100):
+    rows = query(
+        "SELECT b.*, (SELECT COUNT(*) FROM undo_changes c WHERE c.batch_id=b.id) AS n"
+        " FROM undo_batches b WHERE b.tenant_id=? ORDER BY b.at DESC LIMIT ?", (tenant_id, limit))
+    return rows
+
+
+def _restore(tbl, tenant_id, rid, row):
+    if tbl == "tenants":
+        if row is None:
+            raise ValueError("Cannot restore a workspace")
+        execute("UPDATE tenants SET config=?, name=?, is_sample=? WHERE id=?",
+                (row.get("config"), row.get("name"), row.get("is_sample") or 0, rid))
+        return
+    execute("DELETE FROM records WHERE tenant_id=? AND id=?", (tenant_id, rid))
+    if row is None:
+        return
+    try:
+        execute(
+            "INSERT INTO records (id,tenant_id,kind,parent_id,account_id,status,dedup_key,data,created_at,updated_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (row["id"], row["tenant_id"], row["kind"], row.get("parent_id"), row.get("account_id"), row.get("status"),
+             row.get("dedup_key"), row["data"], row.get("created_at"), row.get("updated_at")),
+        )
+    except Exception as e:
+        raise ValueError("Cannot restore this item: a newer item now uses the same reference (%s)" % str(e)[:120])
+
+
+def revert_batch(tenant_id, bid, actor_email):
+    """Put back the state each changed item had before this action. Refuses if a later change touched the same item."""
+    b = batch_info(tenant_id, bid)
+    if not b:
+        raise ValueError("That action was not found")
+    if b["status"] == "reverted":
+        raise ValueError("This action has already been undone")
+    if not b["reversible"]:
+        raise ValueError(b.get("note") or "This action cannot be undone")
+    changes = query("SELECT * FROM undo_changes WHERE batch_id=? AND tenant_id=? ORDER BY at, id", (bid, tenant_id))
+    first, last = {}, {}
+    for c in changes:
+        key = (c["tbl"], c["record_id"])
+        first.setdefault(key, c)
+        last[key] = c
+    for (tbl, rid), c in last.items():
+        expected = json.loads(c["after"]) if c["after"] else None
+        if _canon(_raw(tbl, tenant_id, rid)) != _canon(expected):
+            raise ValueError("A later action changed this item. Undo that later action first (see Activity & undo).")
+    for (tbl, rid), c in first.items():
+        before = json.loads(c["before"]) if c["before"] else None
+        current = _raw(tbl, tenant_id, rid)
+        _restore(tbl, tenant_id, rid, before)
+        _journal(tenant_id, tbl, rid, c["kind"], current, _raw(tbl, tenant_id, rid))
+    execute("UPDATE undo_batches SET status='reverted', reverted_at=?, reverted_by=? WHERE id=?", (now(), actor_email, bid))

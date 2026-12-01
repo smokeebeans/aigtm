@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 
 from . import ai, auth, compliance as CP, config as C, db, delivery as D, engagement as E, intelligence as I, jobs, seed, sources
+from . import undo_policy as UP
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 app = FastAPI(title="AIGTM", docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -48,7 +49,18 @@ def startup():
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
+    # Every write is journaled under one action, so it can be undone from Activity & undo or the confirmation toast.
+    batch = None
+    path = request.url.path
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and path.startswith("/api/"):
+        label, policy, note = UP.describe(request.method, path)
+        batch = db.begin_batch(label, request.method, path, reversible=policy != UP.BLOCKED, note=note)
     resp = await call_next(request)
+    if batch and batch["created"]:
+        resp.headers["X-Undo-Batch"] = batch["id"]
+        resp.headers["X-Undo-Reversible"] = "1" if batch["reversible"] else "0"
+        resp.headers["X-Undo-Note"] = UP.header_value(batch["note"])
+        resp.headers["X-Undo-Label"] = UP.header_value(batch["label"])
     h = resp.headers
     h.setdefault("X-Content-Type-Options", "nosniff")
     h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -78,7 +90,9 @@ def ai_error(request, exc):
 
 
 def ctx(request, need_tenant=True):
-    return auth.current(request, need_tenant)
+    c = auth.current(request, need_tenant)
+    db.bind_actor(c.user)
+    return c
 
 
 def set_cookie(resp, token):
@@ -1191,6 +1205,33 @@ def return_briefs_to_review_bulk(request: Request, p: dict = Body(default={})):
         except ValueError as e:
             skipped.append({"id": str(bid), "reason": str(e)})
     return {"moved": moved, "skipped": skipped}
+
+@app.get("/api/activity")
+def activity_log(request: Request, limit: int = 100):
+    c = ctx(request)
+    c.need("read")
+    rows = db.activity(c.tid, max(1, min(limit, 300)))
+    items = [{
+        "id": r["id"], "label": r["label"], "actor": r["actor"], "at": r["at"], "status": r["status"],
+        "reversible": bool(r["reversible"]), "note": r["note"], "changes": r["n"],
+        "reverted_at": r["reverted_at"], "reverted_by": r["reverted_by"], "mine": r["actor"] == c.user["email"],
+    } for r in rows]
+    return {"items": items}
+
+
+@app.post("/api/undo/{bid}")
+def undo_action(request: Request, bid: str):
+    c = ctx(request)
+    b = db.batch_info(c.tid, bid)
+    if not b:
+        raise HTTPException(404, "That action was not found")
+    perm = UP.permission_for(db.batch_kinds(bid))
+    if b["actor"] != c.user["email"] and not c.can(perm):
+        raise HTTPException(403, "Only the person who did this, or someone with permission to change it, can undo it")
+    db.revert_batch(c.tid, bid, c.user["email"])
+    label = b["label"]
+    db.relabel_current(("Redid: " + label[len("Undid: "):]) if label.startswith("Undid: ") else "Undid: " + label)
+    return {"ok": True, "label": label}
 
 
 @app.post("/api/briefs/{bid}/respond")
