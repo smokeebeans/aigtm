@@ -133,6 +133,7 @@ def build_brief(tenant, opp_id, user=None):
         "sources": [{"signal_id": s["id"], "title": s["title"], "url": s["source_url"], "publisher": s.get("publisher"),
                      "date": s.get("published_at"), "verified": bool(s.get("verified_by_human")),
                      "verified_by": s.get("verified_by"), "verification_note": s.get("verification_note"),
+                     "link_status": s.get("link_status") or "not_checked",
                      "confidence": (s.get("confidence") or {}).get("class")} for s in sigs[:5]],
         "how_we_know": how_we_know(sigs[:5]),
         "rm_user_id": rm, "token": None, "history": [], "response": None,
@@ -161,6 +162,7 @@ def build_from_handover(tenant, hid, user, verification_note):
     for s in db.find(tid, "signal", account_id=h["account_id"], limit=5):
         srcs.append({"signal_id": s["id"], "title": s["title"], "url": s["source_url"], "publisher": s.get("publisher"), "date": s.get("published_at"),
                      "verified": bool(s.get("verified_by_human")), "verified_by": s.get("verified_by"), "verification_note": s.get("verification_note"),
+                     "link_status": s.get("link_status") or "not_checked",
                      "confidence": (s.get("confidence") or {}).get("class")})
     opp = h.get("opportunity") or {}
     qs = h.get("discovery_questions") or []
