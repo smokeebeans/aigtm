@@ -1179,6 +1179,20 @@ def return_brief_to_review(request: Request, bid: str, p: dict = Body(default={}
     return {"ok": True}
 
 
+@app.post("/api/briefs/return-to-review-bulk")
+def return_briefs_to_review_bulk(request: Request, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")  # same human gate as releasing
+    moved, skipped = 0, []
+    for bid in (p.get("ids") or [])[:500]:
+        try:
+            D.return_to_review(c.tenant, c.user, str(bid), (p.get("note") or "").strip())
+            moved += 1
+        except ValueError as e:
+            skipped.append({"id": str(bid), "reason": str(e)})
+    return {"moved": moved, "skipped": skipped}
+
+
 @app.post("/api/briefs/{bid}/respond")
 def respond_brief(request: Request, bid: str, p: dict = Body(...)):
     c = ctx(request)
