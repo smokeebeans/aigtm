@@ -243,7 +243,7 @@ def send_to_rm(tenant, user, brief_id, base_url_value):
         raise ValueError("Email sending is not set up")
     rm = _user(b["rm_user_id"])
     body = render_newsletter(tenant, rm, [b], base_url_value.rstrip("/"), style=settings(tenant)["email_style"])
-    subject = "New validated intelligence: %s" % (b.get("account_name") or tenant["name"])
+    subject = "New validated intelligence: %s" % ((tenant.get("config") or {}).get("email_brand") or "EvolvWorks AIGTM")
     send_mail(tenant, rm["email"], subject, body, "Open this email in an HTML-capable client, or visit %s/#/inbox" % base_url_value.rstrip("/"))
     now = time.time()
     db.update(tid, brief_id, {"email_count": count + 1, "last_emailed_at": now, "delivered_at": now,
