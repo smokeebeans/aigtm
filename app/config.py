@@ -169,3 +169,19 @@ def derived_queries(cfg):
         r = (" " + regions[0]) if regions else ""
         out += ['"%s"%s expansion OR funding OR acquisition' % (ind, r), '"%s"%s appoints chief' % (ind, r)]
     return out[:8]
+
+
+# Large funds and sovereign / global investors. Their deals are kept as "Market moves"
+# (what they invest in across Indian entities) and never become Opportunities.
+LARGE_FUND_NAMES = [
+    "temasek", "gic", "tpg", "newquest", "blackstone", "kkr", "brookfield", "apollo", "carlyle",
+    "bain capital", "general atlantic", "warburg pincus", "eqt", "cvc", "everstone", "ivanhoe cambridge",
+    "capitaland", "blackrock", "pimco", "softbank vision", "abu dhabi investment authority", "adia",
+    "mubadala", "pif", "cpp investments", "cppib", "norges", "canada pension", "tiger global",
+]
+
+
+def is_large_fund(name):
+    """True when the organisation name matches a large fund or global investor (whole words, case-insensitive)."""
+    text = " " + re.sub(r"[^a-z0-9]+", " ", (name or "").lower()) + " "
+    return any(" %s " % n in text for n in LARGE_FUND_NAMES)

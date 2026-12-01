@@ -142,7 +142,7 @@ function summarize(r) {
 // ------------------------------------------------------------ routing
 const NAV = [
   ["Overview", [["dashboard", "Dashboard", "◎"]]],
-  ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3],
+  ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3], ["marketmoves", "Market moves", "◆"],
     ["accounts", "Accounts", 4], ["people", "Decision makers", 5], ["scoring", "Scoring", 6],
     ["leads", "Leads", 7], ["approvals", "Human approval · EvolvWorks", 8], ["handover", "Sales handover", 9]]],
   ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation & overview", "⇄"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
@@ -560,8 +560,22 @@ function signalCard(s) {
 }
 
 // ---------- Module 3: opportunities
+// Large funds and global investors: shown under Market moves, never as Opportunities (mirrors config.LARGE_FUND_NAMES).
+const LARGE_FUNDS = ["temasek", "gic", "tpg", "newquest", "blackstone", "kkr", "brookfield", "apollo", "carlyle", "bain capital", "general atlantic", "warburg pincus", "eqt", "cvc", "everstone", "ivanhoe cambridge", "capitaland", "blackrock", "pimco", "softbank vision", "abu dhabi investment authority", "adia", "mubadala", "pif", "cpp investments", "cppib", "norges", "canada pension", "tiger global"];
+const isLargeFund = (name) => { const t = " " + String(name || "").toLowerCase().replace(/[^a-z0-9]+/g, " ") + " "; return LARGE_FUNDS.some((n) => t.includes(" " + n + " ")); };
+
+PAGES.marketmoves = async () => {
+  const sigs = (await records("signal", { limit: 1000 })).filter((s) => s.category === "market_move" || isLargeFund(s.company));
+  sigs.sort((a, b) => (b.published_at || b.created_at || 0) - (a.published_at || a.created_at || 0));
+  return head("Market moves", "Large funds and global investors and their deals in Indian entities. Market intelligence only: these are not prospects and never appear in Opportunities.") +
+    (sigs.length ? sigs.map((s) => `<div class="card"><div class="row between"><h2 style="margin:0">${esc(s.company)}</h2>${P("", s.type_label || "")}</div>
+      <div class="small" style="margin:8px 0">${esc(s.title || s.description || "")}</div>
+      <div class="small faint">${esc(s.publisher || "source")} · ${fmtDate(s.published_at)} · ${ext(s.source_url, "source")}</div></div>`).join("")
+      : emptyCard("No market moves yet", "Large funds and investors found in scans, and deals they make in India, appear here."));
+};
+
 PAGES.opportunities = async () => {
-  let items = await records("opportunity", { limit: 500 });
+  let items = (await records("opportunity", { limit: 500 })).filter((o) => !isLargeFund(o.company));
   const f = S.filters.opp || (S.filters.opp = { status: "" });
   if (f.status) items = items.filter((o) => o.status === f.status);
   const order = { "Strong opportunity": 0, Possible: 1, Watch: 2, "Not relevant": 3 };
