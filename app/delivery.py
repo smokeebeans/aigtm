@@ -382,6 +382,12 @@ def live_view(tenant, briefs):
             cs.sort(key=lambda c: (order.get(c.get("role"), 9), 0 if c.get("profile_url") else 1))
             b["contacts"] = [{"name": c["name"], "title": c.get("title"), "role": c.get("role"), "email": c.get("email"), "profile_url": c.get("profile_url"),
                               "source_url": c.get("source_url"), "contact_id": c["id"]} for c in cs[:3]]
+        # Show each source's current verification and link status (the brief keeps a snapshot from when it was made).
+        for src in b.get("sources") or []:
+            cur = db.get(tid, src["signal_id"], "signal") if src.get("signal_id") else None
+            if cur:
+                src.update(verified=bool(cur.get("verified_by_human")), verified_by=cur.get("verified_by"),
+                           verification_note=cur.get("verification_note"), link_status=cur.get("link_status") or "not_checked")
         sc = a.get("score") or {}
         b["score"], b["tier"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier"))
     return briefs
