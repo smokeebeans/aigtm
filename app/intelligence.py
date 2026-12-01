@@ -336,6 +336,11 @@ def run_scan(tenant_id, user=None, progress=None, query_override=None):
     ranked = sorted(kept, key=lambda x: x["inference"]["relevance"], reverse=True)
     for sig in ranked:
         sig = db.get(tenant_id, sig["id"])
+        if C.is_large_fund(sig.get("company")):
+            # Large funds and global investors are market intelligence, not prospects: keep as a Market move.
+            db.update(tenant_id, sig["id"], {"category": "market_move"})
+            _add_pipeline(tenant_id, sig["id"], "Opportunity", "Routed to Market moves: large fund or investor, not a prospect")
+            continue
         if opps < 15 and sig["inference"]["relevance"] >= 40 and sig.get("account_id"):
             o = build_opportunity(tenant, sig, progress=progress)
             if o:
@@ -644,7 +649,7 @@ def _best_product(cfg, text):
 
 def build_opportunity(tenant, sig, progress=None, user=None):
     tid, cfg = tenant["id"], tenant["config"]
-    if db.find_by_dedup(tid, "opportunity", sig["id"]):
+    if C.is_large_fund(sig.get("company")) or db.find_by_dedup(tid, "opportunity", sig["id"]):
         return None
     acc = db.get(tid, sig["account_id"]) if sig.get("account_id") else None
     brief, by = None, "rules"
