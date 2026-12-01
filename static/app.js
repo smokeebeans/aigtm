@@ -828,7 +828,6 @@ PAGES.approvals = async () => {
         ${can("approve") ? `<div class="row" style="margin-top:10px"><button class="btn sm" data-act="checklinks" data-id="${b.id}">Check links</button>
           ${weekly ? `<button class="btn sm ok" data-act="approveqc" data-id="${b.id}">✓ Approve for the allocation meeting</button>` : `<button class="btn sm ok" data-act="approvebrief" data-id="${b.id}" data-rm="${esc(b.rm_user_id || "")}" ${b.links_broken ? 'title="Some links are broken: fix or accept the risk"' : ""}>✓ Approve &amp; release to ${esc(rmName(b.rm_user_id))}</button>`}
           <button class="btn sm bad" data-act="withhold" data-id="${b.id}">Don’t push</button><a class="btn sm" href="#/review">Edit text</a></div>` : ""}</div>`).join("") : '<p class="muted small">Nothing waiting.</p>') +
-      `<div class="row" style="margin-top:6px"><span class="small muted">Email the RM will receive:</span><a class="btn sm" href="/api/newsletters/preview?style=rich${cq("&")}" target="_blank" rel="noopener">Preview · rich design ↗</a><a class="btn sm" href="/api/newsletters/preview?style=simple${cq("&")}" target="_blank" rel="noopener">Preview · simple design ↗</a>${can("approve") ? `<button class="btn sm" data-act="sharepreview" data-v="rich">Share link · rich</button><button class="btn sm" data-act="sharepreview" data-v="simple">Share link · simple</button>` : ""}</div>` +
       (q.withheld.length ? `<details style="margin-top:8px"><summary>${q.withheld.length} held back (not pushed to the RM)</summary>${q.withheld.map((b) => `<div class="small" style="padding:4px 0"><b>${esc(b.account_name)}</b>: ${esc(b.withheld_note || "")} ${can("approve") ? `<button class="btn sm" data-act="approvebrief" data-id="${b.id}" data-rm="${esc(b.rm_user_id || "")}">Release anyway</button>` : ""}</div>`).join("")}</details>` : "")) +
     sec("2. Outreach messages → prospects", q.messages.length, "Approve each message before it can be sent. Edits are made on the Outreach page and need approval again.",
       q.messages.length ? `<table><tr><th>To</th><th>Step</th><th>Message</th><th></th></tr>${q.messages.slice(0, 40).map((m) => `<tr><td><b>${esc(m.contact_name)}</b><div class="small muted">${esc(m.account_name)}</div></td><td class="small">${m.n} · ${esc(m.channel)}</td>
@@ -872,9 +871,9 @@ PAGES.review = async () => {
   const rmOpts = (sel) => `<option value="">Choose RM…</option>` + mem.members.map((m) => `<option value="${m.id}" ${sel === m.id ? "selected" : ""}>${esc(m.name || m.email)} (${esc(m.role)})</option>`).join("");
   return head("Review & release", "Human validation gate: intelligence reaches a relationship manager only after a reviewer checks and releases it.",
     `${can("write") && ready.length ? `<button class="btn" data-act="prepareall">Prepare ${ready.length} brief${ready.length === 1 ? "" : "s"}</button>` : ""}
-     ${can("approve") ? (mem.smtp ? `<button class="btn primary" data-act="sendnews" ${released.length ? "" : "disabled"}>Send newsletter (${released.length})</button>` : `<button class="btn" disabled title="Email sending is not set up yet. Released items are in the RM inbox.">✉ Send newsletter · email setup pending</button>`) : ""}`) +
+`) +
     flowStrip() +
-    (mem.smtp ? "" : `<div class="banner info">Email sending is not set up yet, so released items go to each RM's <a href="#/inbox">RM inbox</a> and the newsletter is prepared as a preview. ${can("configure") ? `<a href="#/governance/email">Set up email sending →</a>` : "An admin can set it up in Governance → Email sending."}</div>`) +
+    (mem.smtp ? "" : `<div class="banner info">Email sending is not set up yet, so released items go to each RM's <a href="#/inbox">RM inbox</a>. ${can("configure") ? `<a href="#/governance/email">Set up email sending →</a>` : "An admin can set it up in Governance → Email sending."}</div>`) +
     `<h2 style="margin-top:6px">Awaiting review (${drafts.length})</h2>` +
     (drafts.length ? drafts.map((b) => `<div class="card">${briefHead(b)}
       ${can("approve") ? `<div class="grid g2" style="margin-top:10px">
@@ -883,7 +882,7 @@ PAGES.review = async () => {
         <div class="field"><label>Why it matters</label><textarea id="w_${b.id}" rows="2">${esc(b.why_it_matters)}</textarea></div>
         <div class="field"><label>Suggested next step for the RM</label><textarea id="n_${b.id}" rows="2">${esc(b.recommended_action)}</textarea></div>` : ""}
       ${briefBody(b)}
-      ${can("approve") ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="releasebrief" data-id="${b.id}">✓ Validate and release to RM</button><span class="small faint">Released items go to the RM's inbox and the next newsletter.</span></div>` : ""}
+      ${can("approve") ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="releasebrief" data-id="${b.id}">✓ Validate and release to RM</button><span class="small faint">Released items go to the RM's inbox.</span></div>` : ""}
     </div>`).join("") : emptyCard("Nothing awaiting review", ready.length ? "Click “Prepare briefs” to turn opportunities into intelligence briefs." : "New opportunities appear here once signals are found and qualified.")) +
     `<h2 style="margin-top:16px">Send back to Review & release (${sendBack.length})</h2>` +
     (sendBack.length ? `<div class="card" id="sb">
@@ -1070,7 +1069,7 @@ PAGES.inbox = async () => {
   return head("RM inbox", "What the relationship manager reads: the opportunity, why it matters, who to contact, a ready-to-use email, and three actions.",
     `${r.rm_view ? "" : `<select id="fi_who" style="width:auto"><option value="all" ${f.who === "all" ? "selected" : ""}>All RMs (EvolvWorks view)</option><option value="me" ${f.who === "me" ? "selected" : ""}>Assigned to me (RM view)</option></select>`}
      <select id="fi_st" style="width:auto">${[["open", "Waiting for my decision"], ["actioned", "Accepted"], ["parked", "On hold"], ["rejected", "Rejected"], ["", "All"]].map(([v, l]) => `<option value="${v}" ${f.st === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-     <a class="btn" href="/api/newsletters/preview?style=rich${cq("&")}" target="_blank" rel="noopener">Email preview ↗</a>`) +
+`) +
     `<div class="flow" style="margin-bottom:14px">${["EvolvWorks team checked & released", "You read it here or by email", "Accept · Hold · Reject", "If accepted: EvolvWorks helps with outreach, or you do it", "Tracked for management"].map((x, i) => `<div class="step"><div class="l">Step ${i + 1}</div><div style="font-weight:600;font-size:13px">${x}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>` +
     (items.length ? items.map((b) => inboxCard(b)).join("") : emptyCard("Nothing waiting", f.st === "open" ? "No opportunities are waiting for your decision." : "Nothing matches this filter."));
 };
