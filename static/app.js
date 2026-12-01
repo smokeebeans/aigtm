@@ -664,7 +664,8 @@ function contactsTable(contacts, showAccount) {
       ${showAccount ? `<td><a href="#/account/${c.account_id}">${esc(c.account_name || "account")}</a></td>` : ""}
       <td class="small">${roleLabel(c.role)}</td><td class="small">${ext(c.source_url, (c.source_type || "").replace("_", " ") || "source")}</td>
       <td>${c.verified ? P("ok", "Verified") : P("warn", "Unverified")}<div class="small faint">${esc(c.verification_note || "")}</div></td>
-      <td><div class="row">${can("write") ? `<button class="btn sm" data-act="verifycontact" data-id="${c.id}" data-v="${c.verified ? 0 : 1}">${c.verified ? "Unverify" : "Verify"}</button>
+      <td><div class="row">${can("write") ? `<button class="btn sm" data-act="editprofile" data-id="${c.id}" data-url="${esc(c.profile_url || "")}">LinkedIn link</button>
+        <button class="btn sm" data-act="verifycontact" data-id="${c.id}" data-v="${c.verified ? 0 : 1}">${c.verified ? "Unverify" : "Verify"}</button>
         <button class="btn sm primary" data-act="draftoutreach" data-id="${c.id}" ${c.verified ? "" : 'title="Verify first"'}>Draft outreach</button>` : ""}</div></td></tr>`).join("")}</table></div>`;
 }
 
@@ -1307,6 +1308,10 @@ const ACT = {
     <div><label>Source URL</label><input name="source_url" required placeholder="https://"></div><div><label>Lawful basis / consent note</label><input name="lawful_basis"></div>
     <div class="row"><button class="btn primary">Add</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
     (m) => { m.querySelector("#mcf").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post("/api/contacts", Object.assign(Object.fromEntries(new FormData(e.target)), { account_id: el.dataset.id })); closeModal(); render(); }); }; }),
+  editprofile: (el) => modal(`<h2>LinkedIn profile link</h2><p class="small muted">Shown under “Who to talk to” on the brief. Paste the full link, for example https://www.linkedin.com/in/name. Leave empty to remove it.</p>
+    <form id="pff" class="stack"><div><label>Profile link</label><input name="profile_url" value="${esc(el.dataset.url || "")}" placeholder="https://"></div>
+    <div class="row"><button class="btn primary">Save</button><button type="button" class="btn" data-close="1">Cancel</button></div></form>`,
+    (m) => { m.querySelector("#pff").onsubmit = (e) => { e.preventDefault(); guard(async () => { await post(`/api/contacts/${el.dataset.id}/profile`, { profile_url: new FormData(e.target).get("profile_url") || "" }); toast("Link saved"); closeModal(); render(); }); }; }),
   verifycontact: (el) => guard(async () => {
     const v = el.dataset.v === "1";
     const note = v ? prompt("How was this person verified? (for example: on the company leadership page, checked 18 Nov)") : "Unverified by " + S.me.user.email;

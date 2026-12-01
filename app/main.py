@@ -605,6 +605,22 @@ def add_contact(request: Request, p: dict = Body(...)):
     return rec
 
 
+@app.post("/api/contacts/{cid}/profile")
+def set_contact_profile(request: Request, cid: str, p: dict = Body(...)):
+    """Set or clear a decision maker's professional profile link (shown under 'Who to talk to')."""
+    c = ctx(request)
+    c.need("write")
+    ct = db.get(c.tid, cid, "contact")
+    if not ct:
+        raise HTTPException(404, "Not found")
+    url = (p.get("profile_url") or "").strip()
+    if url and not re.match(r"^https://[^\s]+$", url):
+        raise HTTPException(400, "Enter the full profile link, starting with https://")
+    db.update(c.tid, cid, {"profile_url": url})
+    db.audit(c.tid, c.user, "set_contact_profile", "contact", cid, {"profile_url": url})
+    return db.get(c.tid, cid)
+
+
 @app.post("/api/contacts/{cid}/verify")
 def verify_contact(request: Request, cid: str, p: dict = Body(...)):
     c = ctx(request)
