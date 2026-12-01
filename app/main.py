@@ -340,6 +340,10 @@ def list_records(request: Request, kind: str, account_id: str = None, status: st
     if country and kind not in ("plan", "list", "activity", "newsletter"):
         ids = E.account_ids_for(c.tid, country)
         rows = [r for r in rows if E.in_market(r, ids) or (kind == "signal" and not r.get("account_id") and E.country_match(r.get("country"), country))]
+    if kind == "brief":
+        # Show each brief's verified contacts (with LinkedIn) and list briefs that have a LinkedIn contact first.
+        D.live_view(c.tenant, rows)
+        rows = sorted(rows, key=lambda b: 0 if any(x.get("profile_url") for x in (b.get("contacts") or [])) else 1)
     return {"items": _filter(rows, q)}
 
 
