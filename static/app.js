@@ -758,10 +758,19 @@ S.contentTypes = null;
 
 // ---------- Module 10: leads
 PAGES.leads = async () => {
-  const leads = await records("lead", { limit: 2000 });
+  const [leads, briefs] = await Promise.all([records("lead", { limit: 2000 }), records("brief", { limit: 500 })]);
   const stages = ["New", "Engaged", "Qualified", "Sales-ready", "Nurture", "Disqualified"];
+  // RM reactions to released intelligence: Accept / Hold / Reject, instructions, and emails sent.
+  const RESP = { actioned: ["ok", "Accepted"], parked: ["warn", "On hold"], rejected: ["bad", "Rejected"] };
+  const reacted = briefs.filter((b) => b.response || (b.instructions || []).length || (b.email_count || 0) > 0);
+  const rmPanel = `<div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 8px">RM reactions and suggestions (${reacted.length})</h2>` +
+    (reacted.length ? reacted.map((b) => `<div style="border-top:1px solid var(--line);padding:8px 0">
+      <div><b>${esc(b.account_name)}</b> <span class="small muted">· ${esc(b.headline)}</span></div>
+      <div class="small">${b.response ? P((RESP[b.response.action] || ["", b.response.action])[0], (RESP[b.response.action] || ["", b.response.action])[1]) + " " + (b.response.note ? esc(b.response.note) : "") + ` <span class="faint">by ${esc(b.response.by || b.rm_name || "")} · ${ago(b.response.at)}</span>` : `<span class="faint">No Accept / Hold / Reject yet</span>`}</div>
+      ${(b.instructions || []).map((x) => `<div class="small" style="margin-top:4px">✎ <b>Instruction:</b> ${esc(x.text)} <span class="faint">· ${ago(x.at)}${x.done ? " · done" : ""}</span></div>`).join("")}
+      <div class="small faint">Emailed to RM ${b.email_count || 0} of 10${b.last_emailed_at ? " · last " + ago(b.last_emailed_at) : ""}</div></div>`).join("") : `<p class="muted small">No RM has replied yet. Replies from the email buttons (Accept, Hold, Reject, Instruction) show here.</p>`) + `</div>`;
   return head("Lead management", "One lead per contact (no duplicates), with full activity history. Moving a lead to Qualified prepares the sales handover automatically.",
-    `<a class="btn" href="/api/export/lead.csv">Export CSV</a>`) +
+    `<a class="btn" href="/api/export/lead.csv">Export CSV</a>`) + rmPanel +
     (leads.length ? `<div class="kanban">${stages.map((st) => `<div class="col"><h3>${st} · ${leads.filter((l) => l.status === st).length}</h3>
       ${leads.filter((l) => l.status === st).map((l) => `<div class="item" data-act="openlead" data-id="${l.id}"><b>${esc(l.contact_name)}</b><div class="small muted">${esc(l.contact_title || "")}</div>
         <div class="small">${esc(l.account_name)}</div><div class="row small" style="margin-top:4px">${tierPill(l.tier)} <span class="faint">${esc(l.response_status)}</span></div>
@@ -886,7 +895,7 @@ PAGES.review = async () => {
         <div class="field"><label>Why it matters</label><textarea id="w_${b.id}" rows="2">${esc(b.why_it_matters)}</textarea></div>
         <div class="field"><label>Suggested next step for the RM</label><textarea id="n_${b.id}" rows="2">${esc(b.recommended_action)}</textarea></div>` : ""}
       ${briefBody(b)}
-      ${can("approve") ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="releasebrief" data-id="${b.id}">✓ Validate and release to RM</button><span class="small faint">Released items go to the RM's inbox and the next newsletter.</span></div>` : ""}
+      ${can("approve") ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="releasebrief" data-id="${b.id}">✓ Validate and release to RM</button><span class="small faint">Pressing this releases the brief and emails the RM now.</span></div>` : ""}
     </div>`).join("") : emptyCard("Nothing awaiting review", ready.length ? "Click “Prepare briefs” to turn opportunities into intelligence briefs." : "New opportunities appear here once signals are found and qualified.")) +
     `<h2 style="margin-top:16px">Send back to Review & release (${sendBack.length})</h2>` +
     (sendBack.length ? `<div class="card" id="sb">
@@ -901,12 +910,13 @@ PAGES.review = async () => {
           <select id="sb_f" style="width:auto"><option value="">All</option><option value="released">Released</option><option value="parked">On hold</option><option value="rejected">Rejected</option></select></div>
         ${can("approve") ? `<button class="btn primary" id="sb_go" data-act="returnselected" disabled>↩ Send selected back to review</button>` : ""}
       </div>
-      <table><tr><th></th><th>Intelligence</th><th>RM</th><th>Status</th><th>RM answer</th><th>When</th></tr>
+      <table><tr><th></th><th>Intelligence</th><th>RM</th><th>Status</th><th>RM answer</th><th>Email to RM</th><th>When</th></tr>
       ${sendBack.map((b) => `<tr class="sb_row" data-st="${b.status}"><td>${can("approve") ? `<input type="checkbox" class="sb_c" value="${b.id}">` : ""}</td>
         <td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td>
         <td class="small">${esc(b.rm_name || b.rm_email || "")}</td>
         <td>${P(SB[b.status][0], SB[b.status][1])}</td>
         <td class="small">${b.response ? esc(b.response.label || b.response.action || "") + (b.response.note ? `<div class="faint">${esc(b.response.note)}</div>` : "") : `<span class="faint">—</span>`}</td>
+        <td class="small">${(() => { const n = b.email_count || 0; return `<div class="faint">Sent ${n} of 10${b.last_emailed_at ? " · last " + ago(b.last_emailed_at) : ""}</div>` + (can("approve") && b.status !== "rejected" ? `<button class="btn sm" data-act="sendtorm" data-id="${b.id}" ${n >= 10 ? "disabled" : ""}>${n ? "Email RM again" : "Email RM"} (${n}/10)</button>` : ""); })()}</td>
         <td class="small">${ago((b.response && b.response.at) || b.released_at)}</td></tr>`).join("")}
       </table>
       <div class="small faint" style="margin-top:8px">Nothing is emailed by this. Each item is checked again before it reaches an RM.</div></div>` : `<p class="muted small">No released, on-hold or rejected intelligence.</p>`);
@@ -1506,6 +1516,10 @@ const ACT = {
     if (!rm) return toast("Choose the relationship manager first", true);
     await post(`/api/briefs/${id}/release`, { rm_user_id: rm, edits: { headline: document.getElementById("h_" + id).value, why_it_matters: document.getElementById("w_" + id).value, recommended_action: document.getElementById("n_" + id).value } });
     toast("Validated and released to the RM"); render();
+  }),
+  sendtorm: (el) => guard(async () => {
+    const r = await post(`/api/briefs/${el.dataset.id}/send-to-rm`);
+    toast(`Emailed to the RM (${r.email_count} of 10)`); render();
   }),
   sendnews: () => guard(async () => {
     const r = await post("/api/newsletters/send");

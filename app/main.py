@@ -1229,7 +1229,22 @@ def prepare_briefs(request: Request, p: dict = Body(default={})):
 def release_brief(request: Request, bid: str, p: dict = Body(default={})):
     c = ctx(request)
     c.need("approve")  # the human validation gate: only reviewers release intelligence to RMs
-    return D.release(c.tenant, c.user, bid, p.get("rm_user_id"), p.get("edits"))
+    brief = D.release(c.tenant, c.user, bid, p.get("rm_user_id"), p.get("edits"))
+    try:
+        brief = D.send_to_rm(c.tenant, c.user, bid, base_url(request))
+    except (ValueError, RuntimeError) as e:
+        return {**brief, "email_error": str(e)[:200]}
+    return brief
+
+
+@app.post("/api/briefs/{bid}/send-to-rm")
+def send_brief_to_rm(request: Request, bid: str, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")
+    try:
+        return D.send_to_rm(c.tenant, c.user, bid, base_url(request))
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/briefs/{bid}/return-to-review")
