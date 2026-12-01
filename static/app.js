@@ -866,6 +866,9 @@ PAGES.review = async () => {
   const have = new Set(briefs.map((b) => b.opportunity_id));
   const ready = opps.filter((o) => !have.has(o.id) && o.status !== "Not relevant" && o.status !== "Watch");
   const drafts = briefs.filter((b) => b.status === "draft"), released = briefs.filter((b) => b.status === "released" && !b.delivered_at);
+  // Briefs with a LinkedIn contact go to the top; the rest keep their order.
+  const hasLinkedIn = (b) => (b.contacts || []).some((c) => c.profile_url);
+  drafts.sort((a, b) => Number(hasLinkedIn(b)) - Number(hasLinkedIn(a)));
   const SB = { released: ["acc", "Released"], parked: ["warn", "On hold"], rejected: ["bad", "Rejected"] };
   const sendBack = briefs.filter((b) => SB[b.status] && !b.handover_id);
   const sbCount = (st) => sendBack.filter((b) => b.status === st).length;
