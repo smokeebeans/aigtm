@@ -201,7 +201,7 @@ async function loadCountries() {
     if (!first && S.country !== null) return;  // periodic refresh: keep the market the user picked
     let saved = null;
     try { saved = localStorage.getItem("aigtm_country_" + S.me.tenant.id); } catch (e) { saved = null; }
-    if (S.country === null || saved !== null) S.country = saved !== null ? saved : r.default;
+    S.country = "";  // market selector removed: every page shows all countries, filtered to US and Europe where relevant
   } catch (e) { S.countries = []; if (S.country === null) S.country = ""; }
 }
 async function render() {
@@ -244,17 +244,12 @@ function renderTop() {
       ${S.me.workspaces.map((w) => `<option value="${w.tenant_id}" ${w.tenant_id === S.me.tenant.id ? "selected" : ""}>${esc(w.name)}</option>`).join("")}
       <option value="__new">+ New client workspace…</option>
     </select>
-    <select id="mkt" style="width:auto" title="Market: every page and stat shows this country">
-      <option value="">🌐 All countries</option>
-      ${S.countries.map((c) => `<option value="${esc(c.name)}" ${S.country === c.name ? "selected" : ""}>${esc(c.name)} (${c.accounts})</option>`).join("")}
-    </select>
     <span class="grow"></span>
     ${jobs.map((j) => `<span class="job"><span class="spin"></span>${esc(j.label)}: ${esc(j.progress || "")}</span>`).join("")}
     ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill ok" title="Agents are running"><svg class="agent-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3" fill="currentColor"/><circle cx="6" cy="1.5" r="1.2" fill="currentColor"/><circle cx="6" cy="10.5" r="1.2" fill="currentColor"/><circle cx="1.5" cy="6" r="1.2" fill="currentColor"/><circle cx="10.5" cy="6" r="1.2" fill="currentColor"/></svg>&nbsp;Agents is active</span>` : `<span class="pill ok" title="AI provider: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}"><span class="live-dot"></span>&nbsp;Agent is Active</span>`}
     <button class="btn sm" data-act="theme" title="${themeTitle()}" aria-label="Toggle dark mode">${themeIcon()}</button>
     ${can("write") ? `<button class="btn primary" data-act="scan" ${jobs.some((j) => j.label === "Live scan") ? "disabled" : ""}>Scan now</button>` : ""}`;
   top.querySelector("#ws").onchange = (e) => switchWs(e.target.value);
-  top.querySelector("#mkt").onchange = (e) => { S.country = e.target.value || ""; setPref("aigtm_country_" + S.me.tenant.id, S.country); S.filters = {}; render(); };
 }
 
 async function switchWs(id) {
