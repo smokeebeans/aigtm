@@ -527,7 +527,7 @@ const STATUS_INFO = { active: "everything except dismissed", pinned: "kept at th
 PAGES.signals = async () => {
   const sc = await api("/api/scan-config");
   const f = S.filters.signals || (S.filters.signals = { q: "", type: "", strength: "", conf: "", status: "active", scope: "all" });
-  const everything = (await records("signal", { limit: 1000 })).filter((s) => inRegion(s.account_name));
+  const everything = (await records("signal", { limit: 1000 })).filter((s) => inRegion(s.company));
   const run = (sc.runs || [])[0];
   const runIds = new Set(run ? [...(run.signal_ids || []), ...(run.set_aside_ids || [])] : []);
   const byStatus = (list) => f.status === "pinned" ? list.filter((s) => s.pinned && s.status !== "dismissed")
