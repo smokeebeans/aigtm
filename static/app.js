@@ -104,7 +104,7 @@ function closeModal() { const m = document.querySelector(".modal-bg"); if (m) m.
 
 // pills
 const P = (cls, txt) => `<span class="pill ${cls}">${esc(txt)}</span>`;
-const confPill = (c) => P({ "Verified": "ok", "Strongly supported": "ok", "Partially verified": "warn", "Unverified": "bad", "Conflicting evidence": "bad" }[c] || "", c || "Not scored");
+const confPill = (c) => P({ "Verified": "ok", "Strongly supported": "ok", "Partially verified": "warn", "Unverified": "bad", "Conflicting evidence": "bad" }[c] || "", c === "Unverified" ? "Pending check" : (c || "Not scored"));
 const tierPill = (t) => P({ Hot: "hot", High: "acc", Medium: "warn", Nurture: "" }[t] || "line", t || "Unscored");
 const strengthPill = (s) => P({ Strong: "ok", Medium: "warn", Weak: "" }[s] || "", s || "");
 const oppPill = (s) => P({ "Strong opportunity": "ok", Possible: "warn", Watch: "info", "Not relevant": "" }[s] || "", s);
@@ -586,7 +586,7 @@ function signalCard(s) {
       <div class="row">${s.pinned ? P("acc", "★ Pinned") : ""}${confPill(c.class)}</div></div>
     <div class="row small muted" style="margin:4px 0 8px">${esc(s.publisher || s.publisher_domain)} · published ${fmtDate(s.published_at)} · detected ${ago(s.detected_at)} · ${P("line", s.type_label)} ${s.country ? P("line", "🌐 " + s.country) : ""} ${strengthPill(s.strength)} ${s.status === "dismissed" ? P("", "dismissed") : ""}</div>
     <div class="row small" style="margin-bottom:8px">Company: <b>${s.account_id ? `<a href="#/account/${s.account_id}">${esc(s.company)}</a>` : esc(s.company)}</b>
-      ${s.company_in_source ? P("ok", "confirmed in source") : P("warn", "not confirmed")}</div>
+      ${s.company_in_source ? P("ok", "confirmed in source") : P("warn", "pending check")}</div>
     <div class="grid g2">
       <div class="facts small"><div class="tag-fact">Fact · from the source</div>“${esc(facts.evidence_quote || s.title)}”${facts.summary && facts.summary !== s.title ? `<div class="muted" style="margin-top:4px">${esc(facts.summary.slice(0, 280))}</div>` : ""}</div>
       <div class="infer small"><div class="tag-inf">Inference · ${esc(inf.by || "")}</div><b>Why it is relevant</b> (${inf.relevance || 0}/100): ${esc(inf.relevance_note || "")}
@@ -632,7 +632,7 @@ PAGES.confidence = async () => {
   sigs.forEach((s) => { const k = (s.confidence || {}).class || "Not scored"; counts[k] = (counts[k] || 0) + 1; });
   const rows = accounts.filter((a) => a.search_confidence).sort((a, b) => ({ High: 0, Medium: 1, Low: 2 }[a.search_confidence.band] - { High: 0, Medium: 1, Low: 2 }[b.search_confidence.band]));
   return head("Search confidence & evidence validation", "How much the evidence can be trusted. AI inference is never treated as confirmed fact.") +
-    `<div class="grid g5" style="margin-bottom:12px">${["Verified", "Strongly supported", "Partially verified", "Unverified", "Conflicting evidence"].map((c) => `<div class="card kpi"><div class="l">${c}</div><div class="v">${counts[c] || 0}</div></div>`).join("")}</div>
+    `<div class="grid g5" style="margin-bottom:12px">${["Verified", "Strongly supported", "Partially verified", "Unverified", "Conflicting evidence"].map((c) => `<div class="card kpi"><div class="l">${c === "Unverified" ? "Pending check" : c}</div><div class="v">${counts[c] || 0}</div></div>`).join("")}</div>
     <div class="card" style="margin-bottom:12px"><h2>How evidence is scored</h2><div class="grid g3 small muted">
       <div><b>Source authority</b>: regulator and exchange > major publisher > other.</div><div><b>Freshness</b>: days since publication.</div>
       <div><b>Cross-source confirmation</b>: independent publishers on the same account and signal type.</div><div><b>Evidence relevance</b>: fit to the client's offer (inference).</div>
@@ -713,7 +713,7 @@ function contactsTable(contacts, showAccount) {
     ${contacts.map((c) => `<tr><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.title)}</div>${c.email ? `<div class="small">${esc(c.email)}</div>` : ""}${c.profile_url ? `<div class="small">${ext(c.profile_url, "profile")}</div>` : ""}</td>
       ${showAccount ? `<td><a href="#/account/${c.account_id}">${esc(c.account_name || "account")}</a></td>` : ""}
       <td class="small">${roleLabel(c.role)}</td><td class="small">${ext(c.source_url, (c.source_type || "").replace("_", " ") || "source")}</td>
-      <td>${c.verified ? P("ok", "Verified") : P("warn", "Unverified")}<div class="small faint">${esc(c.verification_note || "")}</div></td>
+      <td>${c.verified ? P("ok", "Verified") : P("warn", "Pending check")}<div class="small faint">${esc(c.verification_note || "")}</div></td>
       <td><div class="row">${can("write") ? `<button class="btn sm" data-act="editprofile" data-id="${c.id}" data-url="${esc(c.profile_url || "")}">LinkedIn link</button>
         <button class="btn sm" data-act="verifycontact" data-id="${c.id}" data-v="${c.verified ? 0 : 1}">${c.verified ? "Unverify" : "Verify"}</button>
         <button class="btn sm primary" data-act="draftoutreach" data-id="${c.id}" ${c.verified ? "" : 'title="Verify first"'}>Draft outreach</button>` : ""}</div></td></tr>`).join("")}</table></div>`;
@@ -745,7 +745,7 @@ PAGES.people = async () => {
   let rows = contacts;
   if (f.v) rows = rows.filter((c) => (f.v === "y") === !!c.verified);
   return head("Decision makers", "Buying-committee members mapped to accounts. Every person has a source link; nobody is invented, and unverified people are never shown as verified.",
-    `<select id="fp_v" style="width:auto"><option value="">All</option><option value="y" ${f.v === "y" ? "selected" : ""}>Verified</option><option value="n" ${f.v === "n" ? "selected" : ""}>Unverified</option></select><a class="btn" href="/api/export/contact.csv">Export CSV</a>`) +
+    `<select id="fp_v" style="width:auto"><option value="">All</option><option value="y" ${f.v === "y" ? "selected" : ""}>Verified</option><option value="n" ${f.v === "n" ? "selected" : ""}>Pending check</option></select><a class="btn" href="/api/export/contact.csv">Export CSV</a>`) +
     `<div class="banner info">Allowed sources: company leadership pages, public professional profiles checked by a person, conference and press releases, and licensed databases within their terms. Personal social media accounts are never scraped.</div>
     <div class="card">${contactsTable(rows, true)}</div>`;
 };
