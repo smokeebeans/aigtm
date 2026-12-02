@@ -147,6 +147,7 @@ function summarize(r) {
 // Other pages stay reachable by direct link; they are only hidden from the menu.
 const NAV = [
   ["Overview", [["dashboard", "Dashboard", "◎"]]],
+  ["Fund formation", [["formation", "New fund formations", "◆"]]],
   ["02 · Fund & custody signals", [["signals", "Spot fund signals", 1], ["opportunities", "Verify opportunities", 2],
     ["accounts", "Enrich fund profiles", 3], ["approvals", "Route to RMs", 4]]],
   ["03 · Personalized relationship activation", [["people", "Detect personal signals", 1], ["review", "Find relevant touchpoints", 2],
@@ -719,6 +720,14 @@ function contactsTable(contacts, showAccount) {
 }
 
 // ---------- Module 6: decision makers
+// New fund formations: only funds with a verified registration or approval, managed by a US or Europe company.
+// Add an entry here after checking the source page yourself.
+const FUND_FORMATIONS = [];
+PAGES.formation = async () => head("New fund formations", "Funds newly registered or approved, managed by US and Europe companies. Each entry needs a source link checked by a person.", "") +
+  (FUND_FORMATIONS.length
+    ? `<div class="card tablewrap"><table><tr><th>Fund</th><th>Manager</th><th>Registered or approved</th><th>Source</th></tr>${FUND_FORMATIONS.map((f) => `<tr><td><b>${esc(f.fund)}</b></td><td>${esc(f.manager)}</td><td>${esc(f.date)}</td><td><a href="${esc(f.source)}" target="_blank" rel="noopener">${esc(f.publisher)}</a></td></tr>`).join("")}</table></div>`
+    : emptyCard("No verified formations yet", "No new fund registration or approval has been verified for a US or Europe company. Entries appear here once their source has been checked."));
+
 PAGES.people = async () => {
   const [contacts, accounts] = await Promise.all([records("contact", { limit: 2000 }), records("account", { limit: 2000 })]);
   const names = Object.fromEntries(accounts.map((a) => [a.id, a.name]));
