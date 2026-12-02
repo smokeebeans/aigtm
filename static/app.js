@@ -52,7 +52,7 @@ const ext = (url, label) => url ? `<a href="${esc(url)}" target="_blank" rel="no
 const lines = (a) => (a || []).join("\n");
 const can = (p) => !!(S.me && S.me.tenant && S.me.tenant.perms.includes(p));
 // Dashboard scope: only companies headquartered in the US or Europe. Replace with a headquarters field when available.
-const HQ_US_EUROPE = new Set(["abb", "knauf", "vesuvius", "micron", "shield ai", "amazon", "blackstone", "nvidia", "oracle", "gartner", "vultr"]);
+const HQ_US_EUROPE = new Set(["abb", "knauf", "vesuvius", "micron", "shield ai"]);  // large global firms (Amazon, Nvidia, Oracle, Gartner, Blackstone, J.P. Morgan) removed
 const inRegion = (name) => HQ_US_EUROPE.has((name || "").trim().toLowerCase());
 const roleLabel = (r) => ({ economic_buyer: "Economic buyer", decision_owner: "Decision owner", influencer: "Influencer", approver: "Approver", gatekeeper: "Gatekeeper" }[r] || r || "—");
 
@@ -331,10 +331,6 @@ PAGES.dashboard = async () => {
     (!S.me.ai.claude && !S.me.ai.openai ? `<div class="banner">Rule-based mode: signals are fetched live with real source links, but classification uses keyword rules and company names are marked as guesses. Add <span class="mono">ANTHROPIC_API_KEY</span> (and optionally <span class="mono">OPENAI_API_KEY</span>) for AI research, opportunity briefs, outreach and handovers.</div>` : "") +
     `<div class="card" style="margin-bottom:12px"><div class="small faint">Program overview · Scope of work &amp; commercial deliverables</div>
       <div class="small" style="margin-top:6px"><b>Delivery model:</b> Signal detection → verification → enrichment → scoring → RM handoff → activation</div></div>
-    <div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 6px">New funds registered (US and Europe companies, verified)</h2>
-      <table class="small"><tr><th>Fund</th><th>Manager (HQ)</th><th>Registered or approved</th><th>Source</th></tr>
-        <tr><td>JPMorgan Singapore &amp; Asia Equity Income Fund</td><td>J.P. Morgan Asset Management (US)</td><td>Regulatory approval reported 16 January 2026, under the MAS equity market development scheme</td><td><a href="https://www.asianinvestorwealth.net/article/j-p-morgan-asset-management-debuts-singapore-asia-hybrid-fund-under-mas-developm/507055" target="_blank" rel="noopener">AsianInvestor Wealth</a></td></tr></table>
-      <div class="small faint" style="margin-top:6px">Left out: Fidelity Global Innovators (Bermuda-headquartered), ICHAM and LC Luminere (Singapore-headquartered), and a BlackRock UK fund claim we could not verify. Fund managers are shown for context only; the fund itself is the item.</div></div>
     <div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 6px">Use-case feasibility and delivery priorities</h2>
       <table class="small"><tr><th>Use case</th><th>Feasibility</th><th>Limitation</th></tr>
         <tr><td>1a. Senior exits and moves at funds</td><td>Yes, high</td><td>India interest is inferred, not confirmed</td></tr>
