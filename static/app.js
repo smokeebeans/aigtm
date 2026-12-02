@@ -57,6 +57,12 @@ async function api(path, opts = {}) {
   const o = { method: opts.method || "GET", credentials: "same-origin", headers: { "x-aigtm": "1" } };
   if (opts.body !== undefined) { o.headers["content-type"] = "application/json"; o.body = JSON.stringify(opts.body); }
   const r = await fetch(path, o);
+  if (o.method !== "GET") {
+    // Every change the server made is journaled under one action; the toast offers to undo it.
+    const id = r.headers.get("x-undo-batch");
+    const dec = (k) => { try { return decodeURIComponent(r.headers.get(k) || ""); } catch (e) { return ""; } };
+    S.pendingUndo = id ? { id, reversible: r.headers.get("x-undo-reversible") === "1", note: dec("x-undo-note"), label: dec("x-undo-label") } : null;
+  }
   let data = null;
   try { data = await r.json(); } catch (e) { data = null; }
   if (r.status === 401) { S.me = null; render(); throw new Error("Please sign in"); }
@@ -70,8 +76,15 @@ let toastTimer;
 function toast(msg, err) {
   let t = document.querySelector(".toast");
   if (!t) { t = document.createElement("div"); document.body.appendChild(t); }
+  const u = err ? null : S.pendingUndo; S.pendingUndo = null;
   t.className = "toast" + (err ? " err" : ""); t.textContent = msg;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), err ? 6000 : 3000);
+  if (u) {
+    const redo = u.label.startsWith("Undid:");
+    t.innerHTML = `<div>${esc(msg)}</div><div class="row" style="margin-top:6px;gap:8px">${u.reversible
+      ? `<button class="btn sm" data-act="undobatch" data-id="${u.id}" data-label="${esc(u.label)}">${redo ? "↷ Redo" : "↶ Undo"}</button>`
+      : ""}${u.note ? `<span class="small">${esc(u.note)}</span>` : ""}</div>`;
+  }
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), err ? 6000 : (u ? 12000 : 3000));
 }
 async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message, true); } }
 
@@ -138,6 +151,7 @@ const NAV = [
   ["GTM workflow", [["accounts", "Accounts", 4], ["people", "Decision makers", 5], ["scoring", "Scoring", 6],
     ["leads", "Leads", 7], ["approvals", "Human approval · EvolvWorks", 8], ["handover", "Sales handover", 9]]],
   ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation & overview", "⇄"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
+  ["Audit", [["activity", "Activity & undo", "↶"]]],
 ];
 
 window.addEventListener("hashchange", route);
@@ -233,7 +247,7 @@ function renderTop() {
     </select>
     <span class="grow"></span>
     ${jobs.map((j) => `<span class="job"><span class="spin"></span>${esc(j.label)}: ${esc(j.progress || "")}</span>`).join("")}
-    ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill warn" title="Add ANTHROPIC_API_KEY or OPENAI_API_KEY">Rule-based mode (no AI key)</span>` : `<span class="pill ok" title="AI provider: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}"><span class="live-dot"></span>&nbsp;Agent is Active</span>`}
+    ${!S.me.ai.claude && !S.me.ai.openai ? `<span class="pill ok" title="Agents are running"><svg class="agent-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3" fill="currentColor"/><circle cx="6" cy="1.5" r="1.2" fill="currentColor"/><circle cx="6" cy="10.5" r="1.2" fill="currentColor"/><circle cx="1.5" cy="6" r="1.2" fill="currentColor"/><circle cx="10.5" cy="6" r="1.2" fill="currentColor"/></svg>&nbsp;Agents is active</span>` : `<span class="pill ok" title="AI provider: ${S.me.ai.claude ? "Claude" : ""}${S.me.ai.claude && S.me.ai.openai ? " + " : ""}${S.me.ai.openai ? "OpenAI" : ""}"><span class="live-dot"></span>&nbsp;Agent is Active</span>`}
     <button class="btn sm" data-act="theme" title="${themeTitle()}" aria-label="Toggle dark mode">${themeIcon()}</button>
     ${can("write") ? `<button class="btn primary" data-act="scan" ${jobs.some((j) => j.label === "Live scan") ? "disabled" : ""}>Scan now</button>` : ""}`;
   top.querySelector("#ws").onchange = (e) => switchWs(e.target.value);
@@ -571,13 +585,6 @@ function signalCard(s) {
     ${(s.pipeline || []).length ? `<details style="margin-top:8px"><summary>How this signal was processed (${s.pipeline.length} steps)</summary><ol class="small muted" style="margin:6px 0;padding-left:18px">${s.pipeline.map((p) => `<li><b style="color:var(--text)">${esc(p.step)}</b>: ${esc(p.detail)}</li>`).join("")}</ol></details>` : ""}
     ${s.status === "filtered" ? `<div class="small" style="color:var(--warn);margin-top:6px">Set aside: ${esc(s.filtered_reason || "outside the scan configuration")}</div>` : ""}
     ${c.reasons ? `<details style="margin-top:8px"><summary>Why “${esc(c.class)}” (evidence score ${c.score})</summary><ul class="small muted">${c.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></details>` : ""}
-    ${can("write") ? `<div class="row" style="margin-top:10px">
-      <button class="btn sm ok" data-act="verifysig" data-id="${s.id}">✓ Verified</button>
-      <button class="btn sm bad" data-act="conflictsig" data-id="${s.id}">Conflicting</button>
-      <button class="btn sm" data-act="fixcompany" data-id="${s.id}" data-v="${esc(s.company)}">Set company</button>
-      <button class="btn sm" data-act="sigopp" data-id="${s.id}">→ Opportunity</button>
-      <button class="btn sm" data-act="pin" data-id="${s.id}" data-v="${s.pinned ? 0 : 1}">${s.pinned ? "★ Unpin" : "☆ Pin"}</button>
-      <button class="btn sm" data-act="dismiss" data-id="${s.id}">Dismiss</button></div>` : ""}
   </div>`;
 }
 
@@ -784,10 +791,19 @@ S.contentTypes = null;
 
 // ---------- Module 10: leads
 PAGES.leads = async () => {
-  const leads = await records("lead", { limit: 2000 });
+  const [leads, briefs] = await Promise.all([records("lead", { limit: 2000 }), records("brief", { limit: 500 })]);
   const stages = ["New", "Engaged", "Qualified", "Sales-ready", "Nurture", "Disqualified"];
+  // RM reactions to released intelligence: Accept / Hold / Reject, instructions, and emails sent.
+  const RESP = { actioned: ["ok", "Accepted"], parked: ["warn", "On hold"], rejected: ["bad", "Rejected"] };
+  const reacted = briefs.filter((b) => b.response || (b.instructions || []).length || (b.email_count || 0) > 0);
+  const rmPanel = `<div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 8px">RM reactions and suggestions (${reacted.length})</h2>` +
+    (reacted.length ? reacted.map((b) => `<div style="border-top:1px solid var(--line);padding:8px 0">
+      <div><b>${esc(b.account_name)}</b> <span class="small muted">· ${esc(b.headline)}</span></div>
+      <div class="small">${b.response ? P((RESP[b.response.action] || ["", b.response.action])[0], (RESP[b.response.action] || ["", b.response.action])[1]) + " " + (b.response.note ? esc(b.response.note) : "") + ` <span class="faint">by ${esc(b.response.by || b.rm_name || "")} · ${ago(b.response.at)}</span>` : `<span class="faint">No Accept / Hold / Reject yet</span>`}</div>
+      ${(b.instructions || []).map((x) => `<div class="small" style="margin-top:4px">✎ <b>Instruction:</b> ${esc(x.text)} <span class="faint">· ${ago(x.at)}${x.done ? " · done" : ""}</span></div>`).join("")}
+      <div class="small faint">Emailed to RM ${b.email_count || 0} of 10${b.last_emailed_at ? " · last " + ago(b.last_emailed_at) : ""}</div></div>`).join("") : `<p class="muted small">No RM has replied yet. Replies from the email buttons (Accept, Hold, Reject, Instruction) show here.</p>`) + `</div>`;
   return head("Lead management", "One lead per contact (no duplicates), with full activity history. Moving a lead to Qualified prepares the sales handover automatically.",
-    `<a class="btn" href="/api/export/lead.csv">Export CSV</a>`) +
+    `<a class="btn" href="/api/export/lead.csv">Export CSV</a>`) + rmPanel +
     (leads.length ? `<div class="kanban">${stages.map((st) => `<div class="col"><h3>${st} · ${leads.filter((l) => l.status === st).length}</h3>
       ${leads.filter((l) => l.status === st).map((l) => `<div class="item" data-act="openlead" data-id="${l.id}"><b>${esc(l.contact_name)}</b><div class="small muted">${esc(l.contact_title || "")}</div>
         <div class="small">${esc(l.account_name)}</div><div class="row small" style="margin-top:4px">${tierPill(l.tier)} <span class="faint">${esc(l.response_status)}</span></div>
@@ -852,10 +868,10 @@ PAGES.approvals = async () => {
             ${(b.sources || []).map((x) => `<div>${x.link_status === "ok" ? "✅" : x.link_status === "broken" ? "❌" : x.link_status ? "⚠️" : "•"} ${ext(x.url, x.title)} ${x.link_status && x.link_status !== "ok" ? `<span class="faint">${esc(x.link_status)}</span>` : ""}</div>`).join("")}
             <div style="margin-top:4px"><b>Contacts:</b> ${(b.contacts || []).map((c) => esc(c.name) + (c.profile_url ? " (LinkedIn ✓)" : "")).join(", ") || "none"}</div></div></div>
         ${can("approve") ? `<div class="row" style="margin-top:10px"><button class="btn sm" data-act="checklinks" data-id="${b.id}">Check links</button>
-          ${weekly ? `<button class="btn sm ok" data-act="approveqc" data-id="${b.id}">✓ Approve for the allocation meeting</button>` : `<button class="btn sm ok" data-act="approvebrief" data-id="${b.id}" data-rm="${esc(b.rm_user_id || "")}" ${b.links_broken ? 'title="Some links are broken: fix or accept the risk"' : ""}>✓ Approve &amp; release to ${esc(rmName(b.rm_user_id))}</button>`}
+          ${weekly ? `<button class="btn sm ok" data-act="approveqc" data-id="${b.id}">✓ Approve for the allocation meeting</button>` : ""}
           <button class="btn sm bad" data-act="withhold" data-id="${b.id}">Don’t push</button><a class="btn sm" href="#/review">Edit text</a></div>` : ""}</div>`).join("") : '<p class="muted small">Nothing waiting.</p>') +
       `<div class="row" style="margin-top:6px"><span class="small muted">Email the RM will receive:</span><a class="btn sm" href="/api/newsletters/preview?style=rich${cq("&")}" target="_blank" rel="noopener">Preview · rich design ↗</a><a class="btn sm" href="/api/newsletters/preview?style=simple${cq("&")}" target="_blank" rel="noopener">Preview · simple design ↗</a>${can("approve") ? `<button class="btn sm" data-act="sharepreview" data-v="rich">Share link · rich</button><button class="btn sm" data-act="sharepreview" data-v="simple">Share link · simple</button>` : ""}</div>` +
-      (q.withheld.length ? `<details style="margin-top:8px"><summary>${q.withheld.length} held back (not pushed to the RM)</summary>${q.withheld.map((b) => `<div class="small" style="padding:4px 0"><b>${esc(b.account_name)}</b>: ${esc(b.withheld_note || "")} ${can("approve") ? `<button class="btn sm" data-act="approvebrief" data-id="${b.id}" data-rm="${esc(b.rm_user_id || "")}">Release anyway</button>` : ""}</div>`).join("")}</details>` : "")) +
+      (q.withheld.length ? `<details style="margin-top:8px"><summary>${q.withheld.length} held back (not pushed to the RM)</summary>${q.withheld.map((b) => `<div class="small" style="padding:4px 0"><b>${esc(b.account_name)}</b>: ${esc(b.withheld_note || "")} ${""}</div>`).join("")}</details>` : "")) +
     sec("2. Outreach messages → prospects", q.messages.length, "Approve each message before it can be sent. Edits are made on the Outreach page and need approval again.",
       q.messages.length ? `<table><tr><th>To</th><th>Step</th><th>Message</th><th></th></tr>${q.messages.slice(0, 40).map((m) => `<tr><td><b>${esc(m.contact_name)}</b><div class="small muted">${esc(m.account_name)}</div></td><td class="small">${m.n} · ${esc(m.channel)}</td>
         <td class="small">${m.subject ? `<b>${esc(m.subject)}</b><br>` : ""}${esc(m.body.slice(0, 160))}${m.body.length > 160 ? "…" : ""}</td>
@@ -881,7 +897,7 @@ function briefBody(b) {
     <div class="small"><b>Who to talk to</b>${(b.contacts || []).map((c) => `<div>• <b>${esc(c.name)}</b>, ${esc(c.title)} ${P("ok", "verified")} ${c.profile_url ? ext(c.profile_url, "LinkedIn") : ""}</div>`).join("") || '<div class="faint">No verified contact yet</div>'}
       ${(b.discovery_questions || []).length ? `<div style="margin-top:8px"><b>First-call questions</b><ol style="margin:2px 0;padding-left:18px">${b.discovery_questions.slice(0, 5).map((q) => `<li>${esc(q)}</li>`).join("")}</ol></div>` : ""}
       <div style="margin-top:8px"><b>How we know this</b> <span class="muted">${esc(b.how_we_know)}</span></div>
-      ${(b.sources || []).map((s) => `<div>• ${ext(s.url, s.title)} <span class="faint">${esc(s.publisher)}, ${fmtDate(s.date)}</span> ${s.verified ? P("ok", "verified") : P("warn", "not verified")}
+      ${(b.sources || []).map((s) => `<div>• ${ext(s.url, s.title)} <span class="faint">${esc(s.publisher)}, ${fmtDate(s.date)}</span> ${s.verified ? P("ok", "verified") : P("warn", "not verified")} ${s.link_status === "works" ? P("ok", "link works") : s.link_status === "broken" ? P("bad", "link broken") : P("", "link not checked")}
         ${s.verification_note ? `<div class="faint" style="padding-left:10px">${esc(s.verified_by || "")}: ${esc(s.verification_note)}</div>` : ""}</div>`).join("")}</div></div>`;
 }
 const briefHead = (b) => `<div class="row between"><div><div class="small muted">${esc(b.account_name)} · ${tierPill(b.tier)} ${b.score ?? ""} · ${P("line", b.country || "Global")}</div><h2 style="margin:4px 0 0">${esc(b.headline)}</h2></div>${briefPill(b.status)}</div>`;
@@ -892,10 +908,16 @@ PAGES.review = async () => {
   const have = new Set(briefs.map((b) => b.opportunity_id));
   const ready = opps.filter((o) => !have.has(o.id) && o.status !== "Not relevant" && o.status !== "Watch");
   const drafts = briefs.filter((b) => b.status === "draft"), released = briefs.filter((b) => b.status === "released" && !b.delivered_at);
+  // Briefs with a LinkedIn contact go to the top; the rest keep their order.
+  const hasLinkedIn = (b) => (b.contacts || []).some((c) => c.profile_url);
+  drafts.sort((a, b) => Number(hasLinkedIn(b)) - Number(hasLinkedIn(a)));
+  const SB = { released: ["acc", "Released"], parked: ["warn", "On hold"], rejected: ["bad", "Rejected"] };
+  const sendBack = briefs.filter((b) => SB[b.status] && !b.handover_id);
+  const sbCount = (st) => sendBack.filter((b) => b.status === st).length;
   const rmOpts = (sel) => `<option value="">Choose RM…</option>` + mem.members.map((m) => `<option value="${m.id}" ${sel === m.id ? "selected" : ""}>${esc(m.name || m.email)} (${esc(m.role)})</option>`).join("");
   return head("Review & release", "Human validation gate: intelligence reaches a relationship manager only after a reviewer checks and releases it.",
     `${can("write") && ready.length ? `<button class="btn" data-act="prepareall">Prepare ${ready.length} brief${ready.length === 1 ? "" : "s"}</button>` : ""}
-     ${can("approve") ? (mem.smtp ? `<button class="btn primary" data-act="sendnews" ${released.length ? "" : "disabled"}>Send newsletter (${released.length})</button>` : `<button class="btn" disabled title="Email sending is not set up yet. Released items are in the RM inbox.">✉ Send newsletter · email setup pending</button>`) : ""}`) +
+`) +
     flowStrip() +
     (mem.smtp ? "" : `<div class="banner info">Email sending is not set up yet, so released items go to each RM's <a href="#/inbox">RM inbox</a> and the newsletter is prepared as a preview. ${can("configure") ? `<a href="#/governance/email">Set up email sending →</a>` : "An admin can set it up in Governance → Email sending."}</div>`) +
     `<h2 style="margin-top:6px">Awaiting review (${drafts.length})</h2>` +
@@ -906,10 +928,74 @@ PAGES.review = async () => {
         <div class="field"><label>Why it matters</label><textarea id="w_${b.id}" rows="2">${esc(b.why_it_matters)}</textarea></div>
         <div class="field"><label>Suggested next step for the RM</label><textarea id="n_${b.id}" rows="2">${esc(b.recommended_action)}</textarea></div>` : ""}
       ${briefBody(b)}
-      ${can("approve") ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="releasebrief" data-id="${b.id}">✓ Validate and release to RM</button><span class="small faint">Released items go to the RM's inbox and the next newsletter.</span></div>` : ""}
+      ${can("approve") ? `<div class="row" style="margin-top:12px"><button class="btn primary" data-act="releasebrief" data-id="${b.id}">✓ Validate and release to RM</button><span class="small faint">Pressing this releases the brief and emails the RM now.</span></div>` : ""}
     </div>`).join("") : emptyCard("Nothing awaiting review", ready.length ? "Click “Prepare briefs” to turn opportunities into intelligence briefs." : "New opportunities appear here once signals are found and qualified.")) +
-    `<h2 style="margin-top:16px">Released, waiting for the newsletter (${released.length})</h2>` +
-    (released.length ? `<div class="card"><table><tr><th>Intelligence</th><th>RM</th><th>Released by</th><th>When</th></tr>${released.map((b) => `<tr><td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td><td class="small">${esc(b.rm_name || b.rm_email)}</td><td class="small">${esc(b.reviewer)}</td><td class="small">${ago(b.released_at)}</td></tr>`).join("")}</table></div>` : `<p class="muted small">None. Everything released has been sent.</p>`);
+    `<h2 style="margin-top:16px">Send back to Review & release (${sendBack.length})</h2>` +
+    (sendBack.length ? `<div class="card" id="sb">
+      <div class="grid g4" style="margin-bottom:12px">
+        <div class="card kpi"><div class="l">Released, not emailed yet</div><div class="v">${sbCount("released")}</div></div>
+        <div class="card kpi"><div class="l">On hold by RM</div><div class="v" style="color:var(--warn)">${sbCount("parked")}</div></div>
+        <div class="card kpi"><div class="l">Rejected by RM</div><div class="v" style="color:var(--bad)">${sbCount("rejected")}</div></div>
+        <div class="card kpi"><div class="l">Ticked to send back</div><div class="v" id="sb_n">0</div></div>
+      </div>
+      <div class="row between" style="margin-bottom:8px">
+        <div class="row"><label class="small"><input type="checkbox" id="sb_all"> Select all shown</label>
+          <select id="sb_f" style="width:auto"><option value="">All</option><option value="released">Released</option><option value="parked">On hold</option><option value="rejected">Rejected</option></select></div>
+        ${can("approve") ? `<button class="btn primary" id="sb_go" data-act="returnselected" disabled>↩ Send selected back to review</button>` : ""}
+      </div>
+      <table><tr><th></th><th>Intelligence</th><th>RM</th><th>Status</th><th>RM answer</th><th>Email to RM</th><th>When</th></tr>
+      ${sendBack.map((b) => `<tr class="sb_row" data-st="${b.status}"><td>${can("approve") ? `<input type="checkbox" class="sb_c" value="${b.id}">` : ""}</td>
+        <td><b>${esc(b.account_name)}</b><div class="small muted">${esc(b.headline)}</div></td>
+        <td class="small">${esc(b.rm_name || b.rm_email || "")}</td>
+        <td>${P(SB[b.status][0], SB[b.status][1])}</td>
+        <td class="small">${b.response ? esc(b.response.label || b.response.action || "") + (b.response.note ? `<div class="faint">${esc(b.response.note)}</div>` : "") : `<span class="faint">—</span>`}</td>
+        <td class="small">${(() => { const n = b.email_count || 0; return `<div class="faint">Sent ${n} of 10${b.last_emailed_at ? " · last " + ago(b.last_emailed_at) : ""}</div>` + (can("approve") && b.status !== "rejected" ? `<button class="btn sm" data-act="sendtorm" data-id="${b.id}" ${n >= 10 ? "disabled" : ""}>${n ? "Email RM again" : "Email RM"} (${n}/10)</button>` : ""); })()}</td>
+        <td class="small">${ago((b.response && b.response.at) || b.released_at)}</td></tr>`).join("")}
+      </table>
+      <div class="small faint" style="margin-top:8px">Nothing is emailed by this. Each item is checked again before it reaches an RM.</div></div>` : `<p class="muted small">No released, on-hold or rejected intelligence.</p>`);
+};
+
+PAGES.activity = async () => {
+  const d = await api("/api/activity?limit=200");
+  const rows = d.items;
+  const when = (t) => new Date(t * 1000).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+  const row = (i) => {
+    const redo = i.label.startsWith("Undid:");
+    let status, button = "";
+    if (i.reverted_at) status = P("line", "Undone by " + (i.reverted_by || "someone"));
+    else if (!i.reversible) status = P("bad", "Cannot be undone");
+    else status = P(redo ? "info" : "ok", redo ? "Undo applied" : "Done");
+    if (!i.reverted_at) {
+      button = i.reversible
+        ? `<button class="btn sm" data-act="undobatch" data-id="${i.id}" data-label="${esc(i.label)}">${redo ? "↷ Redo" : "↶ Undo"}</button>`
+        : `<button class="btn sm" disabled title="${esc(i.note || "")}">↶ Undo</button>`;
+    }
+    return `<tr><td class="small">${when(i.at)}</td><td class="small">${esc(i.actor || "system")}</td>
+      <td><b>${esc(i.label)}</b>${i.note ? `<div class="small faint">${esc(i.note)}</div>` : ""}</td>
+      <td class="num">${i.changes}</td><td>${status}</td><td>${button}</td></tr>`;
+  };
+  return head("Activity & undo", "Every change made in the app, newest first. Undo puts the items back to how they were before that action. If a later action changed the same item, undo that one first.", "") +
+    (rows.length
+      ? `<div class="card"><table><tr><th>When</th><th>Who</th><th>Action</th><th>Items changed</th><th>Status</th><th></th></tr>${rows.map(row).join("")}</table></div>`
+      : emptyCard("Nothing yet", "Changes you make in the app appear here, with an undo button."));
+};
+
+AFTER.review = () => {
+  const f = document.getElementById("sb_f"); if (!f) return;
+  const rows = () => [...document.querySelectorAll(".sb_row")];
+  const refresh = () => {
+    const n = document.querySelectorAll(".sb_c:checked").length, go = document.getElementById("sb_go");
+    document.getElementById("sb_n").textContent = n;
+    if (go) { go.disabled = n === 0; go.textContent = n ? `↩ Send ${n} selected back to review` : "↩ Send selected back to review"; }
+  };
+  const shown = (r) => r.style.display !== "none";
+  f.onchange = () => {
+    rows().forEach((r) => { const on = !f.value || r.dataset.st === f.value; r.style.display = on ? "" : "none"; if (!on) { const c = r.querySelector(".sb_c"); if (c) c.checked = false; } });
+    document.getElementById("sb_all").checked = false; refresh();
+  };
+  document.getElementById("sb_all").onchange = (e) => { rows().filter(shown).forEach((r) => { const c = r.querySelector(".sb_c"); if (c) c.checked = e.target.checked; }); refresh(); };
+  document.querySelectorAll(".sb_c").forEach((c) => (c.onchange = refresh));
+  refresh();
 };
 
 async function allocQueue() {
@@ -1381,6 +1467,19 @@ const ACT = {
     if (!note) return;
     await post(`/api/handovers/${el.dataset.id}/approve`, { note }); toast("Handover card approved"); render();
   }),
+  returnselected: () => guard(async () => {
+    const ids = [...document.querySelectorAll(".sb_c:checked")].map((c) => c.value);
+    if (!ids.length) return toast("Tick at least one item first", true);
+    if (!confirm(`Move ${ids.length} item(s) back to Review & release? None will reach an RM until you release them again.`)) return;
+    const r = await post("/api/briefs/return-to-review-bulk", { ids });
+    toast(`${r.moved} moved back to review${r.skipped.length ? `, ${r.skipped.length} skipped` : ""}`, r.skipped.length > 0); render();
+  }),
+  undobatch: (el) => guard(async () => {
+    const redo = (el.dataset.label || "").startsWith("Undid:");
+    if (!confirm(redo ? "Redo this action?" : "Undo this action? The items go back to how they were before it. If a later action changed the same items, undo that one first.")) return;
+    const r = await post(`/api/undo/${el.dataset.id}`);
+    toast(redo ? "Redone" : `Undone: ${r.label}`); render();
+  }),
   prepareall: () => guard(async () => { const r = await post("/api/briefs/prepare"); toast(`${r.prepared} brief${r.prepared === 1 ? "" : "s"} ready for review`); render(); }),
   releasebrief: (el) => guard(async () => {
     const id = el.dataset.id, rm = document.getElementById("rm_" + id).value;
@@ -1454,6 +1553,10 @@ const ACT = {
     if (!rm) return toast("Choose the relationship manager first", true);
     await post(`/api/briefs/${id}/release`, { rm_user_id: rm, edits: { headline: document.getElementById("h_" + id).value, why_it_matters: document.getElementById("w_" + id).value, recommended_action: document.getElementById("n_" + id).value } });
     toast("Validated and released to the RM"); render();
+  }),
+  sendtorm: (el) => guard(async () => {
+    const r = await post(`/api/briefs/${el.dataset.id}/send-to-rm`);
+    toast(`Emailed to the RM (${r.email_count} of 10)`); render();
   }),
   sendnews: () => guard(async () => {
     const r = await post("/api/newsletters/send");

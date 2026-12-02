@@ -37,20 +37,30 @@ def check_pw(pw, stored):
     return hmac.compare_digest(hash_pw(pw, salt), stored)
 
 
-def create_user(email, name, pw):
+def create_user(email, name, pw, tenant_id=None):
     uid = db.new_id("u_")
-    db.execute(
-        "INSERT INTO users (id,email,name,pw_hash,created_at) VALUES (?,?,?,?,?)",
-        (uid, email.lower().strip(), name, hash_pw(pw), db.now()),
-    )
+    with db.journaled("users", tenant_id, uid, "user") if tenant_id else _nojournal():
+        db.execute(
+            "INSERT INTO users (id,email,name,pw_hash,created_at) VALUES (?,?,?,?,?)",
+            (uid, email.lower().strip(), name, hash_pw(pw), db.now()),
+        )
     return uid
+
+
+from contextlib import contextmanager as _cm
+
+
+@_cm
+def _nojournal():
+    yield
 
 
 def add_member(user_id, tenant_id, role):
     if role not in ROLE_PERMS:
         raise HTTPException(400, "Unknown role")
-    db.execute("DELETE FROM memberships WHERE user_id=? AND tenant_id=?", (user_id, tenant_id))
-    db.execute("INSERT INTO memberships (user_id,tenant_id,role) VALUES (?,?,?)", (user_id, tenant_id, role))
+    with db.journaled("memberships", tenant_id, "%s|%s" % (user_id, tenant_id), "membership"):
+        db.execute("DELETE FROM memberships WHERE user_id=? AND tenant_id=?", (user_id, tenant_id))
+        db.execute("INSERT INTO memberships (user_id,tenant_id,role) VALUES (?,?,?)", (user_id, tenant_id, role))
 
 
 def memberships(user_id):

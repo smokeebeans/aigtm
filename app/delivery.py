@@ -133,6 +133,7 @@ def build_brief(tenant, opp_id, user=None):
         "sources": [{"signal_id": s["id"], "title": s["title"], "url": s["source_url"], "publisher": s.get("publisher"),
                      "date": s.get("published_at"), "verified": bool(s.get("verified_by_human")),
                      "verified_by": s.get("verified_by"), "verification_note": s.get("verification_note"),
+                     "link_status": s.get("link_status") or "not_checked",
                      "confidence": (s.get("confidence") or {}).get("class")} for s in sigs[:5]],
         "how_we_know": how_we_know(sigs[:5]),
         "rm_user_id": rm, "token": None, "history": [], "response": None,
@@ -161,6 +162,7 @@ def build_from_handover(tenant, hid, user, verification_note):
     for s in db.find(tid, "signal", account_id=h["account_id"], limit=5):
         srcs.append({"signal_id": s["id"], "title": s["title"], "url": s["source_url"], "publisher": s.get("publisher"), "date": s.get("published_at"),
                      "verified": bool(s.get("verified_by_human")), "verified_by": s.get("verified_by"), "verification_note": s.get("verification_note"),
+                     "link_status": s.get("link_status") or "not_checked",
                      "confidence": (s.get("confidence") or {}).get("class")})
     opp = h.get("opportunity") or {}
     qs = h.get("discovery_questions") or []
@@ -208,8 +210,6 @@ def release(tenant, user, brief_id, rm_user_id=None, edits=None, via="live"):
         raise ValueError("Brief not found")
     if b["status"] not in ("draft", "approved", "parked", "withheld"):
         raise ValueError("Only draft, approved, held-back or parked intelligence can be released")
-    if not any(s.get("verified") for s in b.get("sources") or []):
-        raise ValueError("At least one source must be verified by a person before release")
     rm_user_id = rm_user_id or b.get("rm_user_id")
     if not rm_user_id:
         raise ValueError("Choose the relationship manager who should receive this")
@@ -225,6 +225,34 @@ def release(tenant, user, brief_id, rm_user_id=None, edits=None, via="live"):
     return db.get(tid, brief_id)
 
 
+MAX_RM_EMAILS = 10
+
+
+def send_to_rm(tenant, user, brief_id, base_url_value):
+    """Email one released brief to its RM now. Up to MAX_RM_EMAILS sends per brief."""
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    if not b:
+        raise ValueError("Brief not found")
+    if b["status"] not in ("released", "delivered"):
+        raise ValueError("Only released intelligence can be emailed to the RM")
+    count = int(b.get("email_count") or 0)
+    if count >= MAX_RM_EMAILS:
+        raise ValueError("This brief has already been emailed %d times" % MAX_RM_EMAILS)
+    if not smtp_configured(tenant):
+        raise ValueError("Email sending is not set up")
+    rm = _user(b["rm_user_id"])
+    body = render_newsletter(tenant, rm, [b], base_url_value.rstrip("/"), style=settings(tenant)["email_style"])
+    subject = "New validated intelligence: %s" % ((tenant.get("config") or {}).get("email_brand") or "EvolvWorks AIGTM")
+    send_mail(tenant, rm["email"], subject, body, "Open this email in an HTML-capable client, or visit %s/#/inbox" % base_url_value.rstrip("/"))
+    now = time.time()
+    db.update(tid, brief_id, {"email_count": count + 1, "last_emailed_at": now, "delivered_at": now,
+                              "history": _hist(b, "emailed", user["email"], rm["email"] + " (%d of %d)" % (count + 1, MAX_RM_EMAILS))},
+              status="delivered")
+    db.audit(tid, user, "brief_emailed_rm", "brief", brief_id, {"rm": rm["email"], "count": count + 1})
+    return db.get(tid, brief_id)
+
+
 def approve_for_allocation(tenant, user, brief_id, edits=None):
     """Weekly-review mode: stage 1 (EvolvWorks QC) passes the brief, but the RM is chosen later in the allocation meeting."""
     tid = tenant["id"]
@@ -233,8 +261,6 @@ def approve_for_allocation(tenant, user, brief_id, edits=None):
         raise ValueError("Brief not found")
     if b["status"] not in ("draft", "withheld"):
         raise ValueError("Only intelligence awaiting review can be approved")
-    if not any(s.get("verified") for s in b.get("sources") or []):
-        raise ValueError("At least one source must be verified by a person before approval")
     patch = {k: v for k, v in (edits or {}).items() if k in ("headline", "what_happened", "why_it_matters", "recommended_action")}
     patch.update(approved_by=user["email"], approved_at=time.time(), history=_hist(b, "approved for allocation", user["email"], "QC passed; RM to be allocated"))
     db.update(tid, brief_id, patch, status="approved")
@@ -315,7 +341,15 @@ def respond(tenant, brief, action, by, via="app", reason=None, note="", park_unt
         "%s; %s" % (resp["confirmation_label"], resp["outreach_label"]) if action == "actioned" else "")
     patch.update(response=resp, history=_hist(brief, ACTIONS[action].lower(), by,
                                               (detail + (": " if detail and note else "") + (note or "")).strip()))
-    db.update(tid, brief["id"], patch, status=action)
+    status = action
+    # Not accepted (on hold or rejected) by the RM: send it back to Review & release for EvolvWorks to decide again.
+    # The RM's answer stays on the record. Handover emails follow their own flow and are not sent back.
+    if action in ("parked", "rejected") and not brief.get("handover_id"):
+        status = "draft"
+        patch.update(released_at=None, reviewer=None, delivered_at=None,
+                     history=_hist(dict(brief, history=patch["history"]), "back to review", by,
+                                   "RM %s; returned to Review & release" % ACTIONS[action].lower()))
+    db.update(tid, brief["id"], patch, status=status)
     actor = {"email": by}
     # Handover emails: the RM's answer is the sales decision on that lead.
     if brief.get("handover_id"):
@@ -372,6 +406,12 @@ def live_view(tenant, briefs):
             cs.sort(key=lambda c: (order.get(c.get("role"), 9), 0 if c.get("profile_url") else 1))
             b["contacts"] = [{"name": c["name"], "title": c.get("title"), "role": c.get("role"), "email": c.get("email"), "profile_url": c.get("profile_url"),
                               "source_url": c.get("source_url"), "contact_id": c["id"]} for c in cs[:3]]
+        # Show each source's current verification and link status (the brief keeps a snapshot from when it was made).
+        for src in b.get("sources") or []:
+            cur = db.get(tid, src["signal_id"], "signal") if src.get("signal_id") else None
+            if cur:
+                src.update(verified=bool(cur.get("verified_by_human")), verified_by=cur.get("verified_by"),
+                           verification_note=cur.get("verification_note"), link_status=cur.get("link_status") or "not_checked")
         sc = a.get("score") or {}
         b["score"], b["tier"] = sc.get("total", b.get("score")), sc.get("tier", b.get("tier"))
     return briefs
@@ -469,6 +509,31 @@ def withhold(tenant, user, brief_id, note):
         raise ValueError("Only intelligence awaiting review can be held back")
     db.update(tenant["id"], brief_id, {"withheld_note": note, "history": _hist(b, "not pushed to RM", user["email"], note)}, status="withheld")
     db.audit(tenant["id"], user, "brief_withheld", "brief", brief_id, {"note": note})
+
+
+SEND_BACK_STATUSES = ("released", "parked", "rejected")
+
+
+def return_to_review(tenant, user, brief_id, note=""):
+    """Move a brief back to Review & release so it can be validated and released again.
+    Released briefs: only before the RM has been emailed (delivered_at is set when the email goes out).
+    On-hold and rejected briefs: always allowed, the RM's answer stays on the record."""
+    tid = tenant["id"]
+    b = db.get(tid, brief_id, "brief")
+    if not b:
+        raise ValueError("Brief not found")
+    if b["status"] not in SEND_BACK_STATUSES:
+        raise ValueError("Only released, on-hold or rejected intelligence can go back to review")
+    if b.get("handover_id"):
+        raise ValueError("Handover cards are not intelligence briefs and cannot go back to review")
+    if b["status"] == "released" and b.get("delivered_at"):
+        raise ValueError("This brief has already been emailed to the RM and cannot go back to review")
+    label = {"released": "returned from release", "parked": "RM put on hold; returned to review",
+             "rejected": "RM rejected; returned to review"}[b["status"]]
+    db.update(tid, brief_id, {"released_at": None, "reviewer": None, "delivered_at": None,
+                              "history": _hist(b, "returned to review", user["email"], note or label)}, status="draft")
+    db.audit(tid, user, "brief_returned_to_review", "brief", brief_id, {"note": note})
+    return db.get(tid, brief_id)
 
 
 def find_by_token(token):

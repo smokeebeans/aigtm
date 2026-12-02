@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import time
+import urllib.error
 
 from fastapi import Body, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -13,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 
 from . import ai, auth, compliance as CP, config as C, db, delivery as D, engagement as E, intelligence as I, jobs, seed, sources
+from . import undo_policy as UP
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 app = FastAPI(title="AIGTM", docs_url="/api/docs", openapi_url="/api/openapi.json")
@@ -48,7 +50,18 @@ def startup():
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
+    # Every write is journaled under one action, so it can be undone from Activity & undo or the confirmation toast.
+    batch = None
+    path = request.url.path
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and path.startswith("/api/"):
+        label, policy, note = UP.describe(request.method, path)
+        batch = db.begin_batch(label, request.method, path, reversible=policy != UP.BLOCKED, note=note)
     resp = await call_next(request)
+    if batch and batch["created"]:
+        resp.headers["X-Undo-Batch"] = batch["id"]
+        resp.headers["X-Undo-Reversible"] = "1" if batch["reversible"] else "0"
+        resp.headers["X-Undo-Note"] = UP.header_value(batch["note"])
+        resp.headers["X-Undo-Label"] = UP.header_value(batch["label"])
     h = resp.headers
     h.setdefault("X-Content-Type-Options", "nosniff")
     h.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -77,8 +90,21 @@ def ai_error(request, exc):
     return JSONResponse({"detail": str(exc)}, status_code=503)
 
 
+def _password_change(uid, write):
+    """Journal a password change so Undo can restore the old one. Needs AIGTM_JOURNAL_KEY; without it the change is not undoable."""
+    tids = [m["tenant_id"] for m in db.query("SELECT tenant_id FROM memberships WHERE user_id=?", (uid,))]
+    if not db.journal_key_configured():
+        db.mark_irreversible("Password changes cannot be undone until the journal key (AIGTM_JOURNAL_KEY) is set.", tids[0] if tids else None)
+        write()
+        return
+    with db.journaled("password", tids[0] if tids else None, uid, "password"):
+        write()
+
+
 def ctx(request, need_tenant=True):
-    return auth.current(request, need_tenant)
+    c = auth.current(request, need_tenant)
+    db.bind_actor(c.user)
+    return c
 
 
 def set_cookie(resp, token):
@@ -212,8 +238,10 @@ def reset_workspace(request: Request, p: dict = Body(default={})):
         raise HTTPException(403, "Only an owner can reset a workspace")
     if (p.get("confirm_name") or "").strip() != c.tenant["name"]:
         raise HTTPException(400, "Type the workspace name exactly to confirm")
-    n = db.one("SELECT COUNT(*) AS n FROM records WHERE tenant_id=?", (c.tid,))["n"]
-    db.execute("DELETE FROM records WHERE tenant_id=?", (c.tid,))
+    rows = db.query("SELECT id FROM records WHERE tenant_id=?", (c.tid,))
+    n = len(rows)
+    for r in rows:  # one at a time, so each deleted record can be restored by Undo
+        db.delete(c.tid, r["id"])
     db.execute("DELETE FROM jobs WHERE tenant_id=?", (c.tid,))
     db.execute("UPDATE tenants SET is_sample=0 WHERE id=?", (c.tid,))
     db.audit(c.tid, c.user, "workspace_reset", None, None, {"records_deleted": n})
@@ -232,11 +260,13 @@ def update_me(request: Request, p: dict = Body(...)):
         raise HTTPException(400, "Enter a valid email")
     if email != u["email"] and db.one("SELECT id FROM users WHERE email=?", (email,)):
         raise HTTPException(409, "That email is already used")
-    db.execute("UPDATE users SET email=?, name=? WHERE id=?", (email, (p.get("name") or u["name"]).strip(), u["id"]))
+    jtid = c.tid or (db.one("SELECT tenant_id FROM memberships WHERE user_id=? LIMIT 1", (u["id"],)) or {}).get("tenant_id")
+    with db.journaled("users", jtid, u["id"], "user"):
+        db.execute("UPDATE users SET email=?, name=? WHERE id=?", (email, (p.get("name") or u["name"]).strip(), u["id"]))
     if p.get("new_password"):
         if CP.password_problem(p["new_password"]):
             raise HTTPException(400, "New password: " + CP.password_problem(p["new_password"]))
-        db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["new_password"]), u["id"]))
+        _password_change(u["id"], lambda: db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["new_password"]), u["id"])))
         db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (u["id"], c.token))  # sign out other devices
     return {"ok": True}
 
@@ -310,6 +340,10 @@ def list_records(request: Request, kind: str, account_id: str = None, status: st
     if country and kind not in ("plan", "list", "activity", "newsletter"):
         ids = E.account_ids_for(c.tid, country)
         rows = [r for r in rows if E.in_market(r, ids) or (kind == "signal" and not r.get("account_id") and E.country_match(r.get("country"), country))]
+    if kind == "brief":
+        # Show each brief's verified contacts (with LinkedIn) and list briefs that have a LinkedIn contact first.
+        D.live_view(c.tenant, rows)
+        rows = sorted(rows, key=lambda b: 0 if any(x.get("profile_url") for x in (b.get("contacts") or [])) else 1)
     return {"items": _filter(rows, q)}
 
 
@@ -412,7 +446,13 @@ def manual_signal(request: Request, p: dict = Body(...)):
     url = (p.get("url") or "").strip()
     if not url.startswith("http"):
         raise HTTPException(400, "Paste the full source URL")
-    page = sources.fetch_page(url)
+    try:
+        page = sources.fetch_page(url)
+    except urllib.error.HTTPError as e:
+        # The publisher refused our request (often 403 for automated fetches). Say so, instead of a 500.
+        raise HTTPException(422, "The source site refused the request (HTTP %s). Open the link in a browser to check it, then add the signal by hand." % e.code)
+    except Exception:
+        raise HTTPException(422, "Could not load that page. Check the link opens in a browser, then try again.")
     item = {"title": page["title"] or url, "link": page["url"], "summary": page["description"] or page["text"][:500],
             "published": None, "publisher": sources.domain_of(page["url"]), "publisher_domain": sources.domain_of(page["url"]), "via": "manual"}
     stored, _ = I.ingest_items(c.tenant, [item], c.user)
@@ -482,6 +522,25 @@ def verify_signal(request: Request, sid: str, p: dict = Body(...)):
     else:
         I.refresh_confidence_unlinked(c.tenant)
     db.audit(c.tid, c.user, "verify_signal", "signal", sid, p)
+    return db.get(c.tid, sid)
+
+
+LINK_STATUSES = {"works", "broken", "not_checked"}
+
+
+@app.post("/api/signals/{sid}/link-status")
+def set_signal_link_status(request: Request, sid: str, p: dict = Body(...)):
+    """Record whether the source link opens. Separate from human verification: never changes verified_by_human."""
+    c = ctx(request)
+    c.need("write")
+    s = db.get(c.tid, sid, "signal")
+    if not s:
+        raise HTTPException(404, "Not found")
+    status = p.get("status")
+    if status not in LINK_STATUSES:
+        raise HTTPException(400, "status must be one of: works, broken, not_checked")
+    db.update(c.tid, sid, {"link_status": status, "link_checked_at": time.time(), "link_checked_by": c.user["email"]})
+    db.audit(c.tid, c.user, "link_status_signal", "signal", sid, {"status": status})
     return db.get(c.tid, sid)
 
 
@@ -835,7 +894,7 @@ def add_member(request: Request, p: dict = Body(...)):
             pw = secrets.token_urlsafe(32)
         elif len(pw) < 8:
             raise HTTPException(400, "New users need an initial password of at least 8 characters (share it with them privately)")
-        uid = auth.create_user(email, p.get("name") or email.split("@")[0], pw)
+        uid = auth.create_user(email, p.get("name") or email.split("@")[0], pw, tenant_id=c.tid)
     else:
         uid = u["id"]
     auth.add_member(uid, c.tid, role)
@@ -853,7 +912,8 @@ def rename_member(request: Request, uid: str, p: dict = Body(...)):
         raise HTTPException(400, "Enter a name")
     if not db.one("SELECT role FROM memberships WHERE user_id=? AND tenant_id=?", (uid, c.tid)):
         raise HTTPException(404, "Not a member of this workspace")
-    db.execute("UPDATE users SET name=? WHERE id=?", (name, uid))
+    with db.journaled("users", c.tid, uid, "user"):
+        db.execute("UPDATE users SET name=? WHERE id=?", (name, uid))
     n = 0
     for kind in ("brief", "dispatch"):
         for r in db.find(c.tid, kind, limit=5000):
@@ -879,7 +939,7 @@ def set_member_password(request: Request, uid: str, p: dict = Body(...)):
         raise HTTPException(403, "This person also belongs to a workspace you don't administer; they must reset their own password")
     if CP.password_problem(p.get("password")):
         raise HTTPException(400, "Password: " + CP.password_problem(p.get("password")))
-    db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["password"]), uid))
+    _password_change(uid, lambda: db.execute("UPDATE users SET pw_hash=? WHERE id=?", (auth.hash_pw(p["password"]), uid)))
     db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
     db.audit(c.tid, c.user, "member_password_set", None, uid, {})
     return {"ok": True}
@@ -891,7 +951,8 @@ def remove_member(request: Request, uid: str):
     c.need("members")
     if uid == c.user["id"]:
         raise HTTPException(400, "You cannot remove yourself")
-    db.execute("DELETE FROM memberships WHERE user_id=? AND tenant_id=?", (uid, c.tid))
+    with db.journaled("memberships", c.tid, "%s|%s" % (uid, c.tid), "membership"):
+        db.execute("DELETE FROM memberships WHERE user_id=? AND tenant_id=?", (uid, c.tid))
     db.audit(c.tid, c.user, "member_removed", None, uid)
     return {"ok": True}
 
@@ -1184,7 +1245,71 @@ def prepare_briefs(request: Request, p: dict = Body(default={})):
 def release_brief(request: Request, bid: str, p: dict = Body(default={})):
     c = ctx(request)
     c.need("approve")  # the human validation gate: only reviewers release intelligence to RMs
-    return D.release(c.tenant, c.user, bid, p.get("rm_user_id"), p.get("edits"))
+    brief = D.release(c.tenant, c.user, bid, p.get("rm_user_id"), p.get("edits"))
+    try:
+        brief = D.send_to_rm(c.tenant, c.user, bid, base_url(request))
+    except (ValueError, RuntimeError) as e:
+        return {**brief, "email_error": str(e)[:200]}
+    return brief
+
+
+@app.post("/api/briefs/{bid}/send-to-rm")
+def send_brief_to_rm(request: Request, bid: str, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")
+    try:
+        return D.send_to_rm(c.tenant, c.user, bid, base_url(request))
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/briefs/{bid}/return-to-review")
+def return_brief_to_review(request: Request, bid: str, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")  # same human gate as releasing
+    D.return_to_review(c.tenant, c.user, bid, (p.get("note") or "").strip())
+    return {"ok": True}
+
+
+@app.post("/api/briefs/return-to-review-bulk")
+def return_briefs_to_review_bulk(request: Request, p: dict = Body(default={})):
+    c = ctx(request)
+    c.need("approve")  # same human gate as releasing
+    moved, skipped = 0, []
+    for bid in (p.get("ids") or [])[:500]:
+        try:
+            D.return_to_review(c.tenant, c.user, str(bid), (p.get("note") or "").strip())
+            moved += 1
+        except ValueError as e:
+            skipped.append({"id": str(bid), "reason": str(e)})
+    return {"moved": moved, "skipped": skipped}
+
+@app.get("/api/activity")
+def activity_log(request: Request, limit: int = 100):
+    c = ctx(request)
+    c.need("read")
+    rows = db.activity(c.tid, max(1, min(limit, 300)))
+    items = [{
+        "id": r["id"], "label": r["label"], "actor": r["actor"], "at": r["at"], "status": r["status"],
+        "reversible": bool(r["reversible"]), "note": r["note"], "changes": r["n"],
+        "reverted_at": r["reverted_at"], "reverted_by": r["reverted_by"], "mine": r["actor"] == c.user["email"],
+    } for r in rows]
+    return {"items": items}
+
+
+@app.post("/api/undo/{bid}")
+def undo_action(request: Request, bid: str):
+    c = ctx(request)
+    b = db.batch_info(c.tid, bid)
+    if not b:
+        raise HTTPException(404, "That action was not found")
+    perm = UP.permission_for(db.batch_kinds(bid))
+    if b["actor"] != c.user["email"] and not c.can(perm):
+        raise HTTPException(403, "Only the person who did this, or someone with permission to change it, can undo it")
+    db.revert_batch(c.tid, bid, c.user["email"])
+    label = b["label"]
+    db.relabel_current(("Redid: " + label[len("Undid: "):]) if label.startswith("Undid: ") else "Undid: " + label)
+    return {"ok": True, "label": label}
 
 
 @app.post("/api/briefs/{bid}/respond")

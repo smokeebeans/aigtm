@@ -17,19 +17,13 @@ accs = call("GET", "/api/records/account?limit=50")["items"]
 for a in accs:
     call("PATCH", "/api/records/account/" + a["id"], {"rm_user_id": uid, "country": "Singapore"})
 
-# 1. prepare briefs from opportunities (needs at least one verified signal per account to release)
+# 1. prepare briefs from opportunities (release does not require a verified source; RM gets the brief either way)
 r = call("POST", "/api/briefs/prepare", {})
 briefs = [b for b in call("GET", "/api/records/brief?limit=50")["items"] if b["status"] == "draft"]
 assert briefs, "no draft briefs prepared"
 b = briefs[0]
 sig_ids = [s["signal_id"] for s in b["sources"]]
-call("POST", "/api/briefs/%s/release" % b["id"], {"rm_user_id": uid}, expect=400 if not any(s["verified"] for s in b["sources"]) else 200)
-if not any(s["verified"] for s in b["sources"]):
-    call("POST", "/api/signals/%s/verify" % sig_ids[0], {"verified": True, "note": "test check"})
-    call("DELETE", "/api/records/brief/" + b["id"])
-    call("POST", "/api/briefs/prepare", {"opportunity_id": b["opportunity_id"]})
-    b = [x for x in call("GET", "/api/records/brief?limit=50")["items"] if x["opportunity_id"] == b["opportunity_id"]][0]
-    call("POST", "/api/briefs/%s/release" % b["id"], {"rm_user_id": uid})
+call("POST", "/api/briefs/%s/release" % b["id"], {"rm_user_id": uid})
 b = call("GET", "/api/records/brief/" + b["id"])
 assert b["status"] == "released" and b["token"], b["status"]
 
