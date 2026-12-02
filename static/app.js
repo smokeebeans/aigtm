@@ -159,6 +159,12 @@ const NAV = [
 ];
 
 window.addEventListener("hashchange", route);
+// Phone menu: close the sidebar after choosing a page, or when tapping outside it.
+window.addEventListener("hashchange", () => { const side = document.getElementById("side"); if (side) side.classList.remove("open"); });
+document.addEventListener("click", (e) => {
+  const side = document.getElementById("side");
+  if (side && side.classList.contains("open") && !side.contains(e.target) && !e.target.closest(".menu-btn")) side.classList.remove("open");
+});
 
 // Live updates: pages showing RM responses and stats refresh every 15 seconds while visible,
 // unless you are typing or a dialog is open.
