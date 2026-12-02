@@ -53,7 +53,7 @@ def settings(tenant):
     return {"confirmations": conf, "outreach_modes": modes,
             "allocation_mode": d.get("allocation_mode") if d.get("allocation_mode") in ALLOCATION_MODES else "live",
             "allocation_day": d.get("allocation_day") if d.get("allocation_day") in WEEKDAYS else "Monday",
-            "email_style": "simple" if (d.get("email_style") or tenant["config"].get("email_style")) == "simple" else "rich"}
+            "email_style": "rich" if (d.get("email_style") or tenant["config"].get("email_style")) == "rich" else "simple"}
 
 
 def save_settings(tenant, user, p):
@@ -846,9 +846,44 @@ def _fmt_day(ts):
     return time.strftime("%d %b %Y", time.gmtime(ts)) if ts else ""
 
 
+def _plain_newsletter(tenant, rm, briefs, base_url, live_buttons=True):
+    """Short plain email, written like a letter: greeting, one line per opportunity, one way to respond."""
+    client = (tenant["config"].get("company") or {}).get("name") or tenant["name"]
+    first = ((rm.get("name") or rm.get("email") or "there").split() or ["there"])[0]
+    items = []
+    for i, b in enumerate(briefs, 1):
+        link = ("%s/r/%s" % (base_url, b["token"])) if (live_buttons and b.get("token")) else base_url + "/#/inbox"
+        contact = _primary_contact(b) or {}
+        rows = [
+            '<p style="margin:0 0 4px"><b>%d. %s</b></p>' % (i, _e(b.get("headline") or "")),
+            '<p style="margin:0 0 4px">Company: %s</p>' % _e(b.get("account_name") or ""),
+        ]
+        if contact.get("name"):
+            rows.append('<p style="margin:0 0 4px">Contact: %s%s</p>' % (_e(contact.get("name")), (", " + _e(contact.get("title"))) if contact.get("title") else ""))
+        if b.get("why_it_matters"):
+            rows.append('<p style="margin:0 0 4px">Why it matters: %s</p>' % _e(b["why_it_matters"]))
+        if b.get("recommended_action"):
+            rows.append('<p style="margin:0 0 4px">Suggested next step: %s</p>' % _e(b["recommended_action"]))
+        if b.get("source_url"):
+            rows.append('<p style="margin:0 0 4px">Source: <a href="%s">%s</a></p>' % (_e(b["source_url"]), _e(b.get("publisher") or "source")))
+        rows.append('<p style="margin:0 0 16px">Respond here: <a href="%s">%s</a></p>' % (link, link))
+        items.append("".join(rows))
+    pixel = "".join('<img src="%s/r/%s/o.gif" width="1" height="1" alt="" style="display:none">' % (base_url, b["token"]) for b in briefs if live_buttons and b.get("token"))
+    n = len(briefs)
+    body = ('<p>Dear %s,</p>'
+            '<p>We have %d opportunit%s for you from %s. Please review and reply with Accept, Hold or Reject for each.</p>'
+            '%s'
+            '<p>Kind regards,<br>%s</p>%s') % (_e(first), n, "y" if n == 1 else "ies", _e(client), "".join(items), _e(client), pixel)
+    return ('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Opportunities</title></head>'
+            '<body style="margin:0;padding:16px;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#222;background:#fff">'
+            '<div style="max-width:600px">%s</div></body></html>') % body
+
+
 def render_newsletter(tenant, rm, briefs, base_url, style="rich", live_buttons=True, view_url=None):
     """The RM's intelligence email. style: 'rich' (visual) or 'simple' (plain business).
     live_buttons=False points the action buttons at the RM inbox (for shareable previews)."""
+    if style == "simple":
+        return _plain_newsletter(tenant, rm, briefs, base_url, live_buttons=live_buttons)
     rich = style != "simple"
     F = "font-family:Arial,Helvetica,sans-serif;"
     ink, muted, line, accent = "#1a1630", "#5f5a75", "#e6e2f0", "#6236e0"
