@@ -51,6 +51,9 @@ const ago = (ts) => {
 const ext = (url, label) => url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label || url)} ↗</a>` : '<span class="faint">no link</span>';
 const lines = (a) => (a || []).join("\n");
 const can = (p) => !!(S.me && S.me.tenant && S.me.tenant.perms.includes(p));
+// Dashboard scope: only companies headquartered in the US or Europe. Replace with a headquarters field when available.
+const HQ_US_EUROPE = new Set(["abb", "knauf", "vesuvius", "micron", "shield ai", "amazon", "blackstone", "nvidia", "oracle", "gartner", "vultr"]);
+const inRegion = (name) => HQ_US_EUROPE.has((name || "").trim().toLowerCase());
 const roleLabel = (r) => ({ economic_buyer: "Economic buyer", decision_owner: "Decision owner", influencer: "Influencer", approver: "Approver", gatekeeper: "Gatekeeper" }[r] || r || "—");
 
 async function api(path, opts = {}) {
@@ -324,7 +327,7 @@ const PAGES = {}, AFTER = {};
 
 PAGES.dashboard = async () => {
   const [m, cfg, accounts, sigs] = await Promise.all([api("/api/metrics" + cq("?")), api("/api/config"), records("account", { limit: 500 }), records("signal", { limit: 8 })]);
-  const top = accounts.filter((a) => a.score).sort((a, b) => b.score.total - a.score.total).slice(0, 8);
+  const top = accounts.filter((a) => a.score && inRegion(a.name)).sort((a, b) => b.score.total - a.score.total).slice(0, 8);
   const done = cfg.completeness.filter((c) => c.done).length;
   const t = m.targets || {};
   const qualified = m.funnel.find((f) => f.stage === "Qualified").n;
@@ -524,7 +527,7 @@ const STATUS_INFO = { active: "everything except dismissed", pinned: "kept at th
 PAGES.signals = async () => {
   const sc = await api("/api/scan-config");
   const f = S.filters.signals || (S.filters.signals = { q: "", type: "", strength: "", conf: "", status: "active", scope: "all" });
-  const everything = await records("signal", { limit: 1000 });
+  const everything = (await records("signal", { limit: 1000 })).filter((s) => inRegion(s.account_name));
   const run = (sc.runs || [])[0];
   const runIds = new Set(run ? [...(run.signal_ids || []), ...(run.set_aside_ids || [])] : []);
   const byStatus = (list) => f.status === "pinned" ? list.filter((s) => s.pinned && s.status !== "dismissed")
@@ -651,7 +654,7 @@ PAGES.accounts = async () => {
   const sc = {}, cc = {};
   sigs.forEach((s) => { if (s.account_id) sc[s.account_id] = (sc[s.account_id] || 0) + 1; });
   contacts.forEach((c) => { cc[c.account_id] = (cc[c.account_id] || 0) + 1; });
-  let rows = accounts;
+  let rows = accounts.filter((a) => inRegion(a.name));
   if (f.list) rows = rows.filter((a) => (a.lists || []).includes(f.list));
   if (f.q) rows = rows.filter((a) => a.name.toLowerCase().includes(f.q.toLowerCase()));
   if (f.hide) rows = rows.filter((a) => !a.excluded);
