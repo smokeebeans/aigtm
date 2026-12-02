@@ -10,7 +10,7 @@ from . import ai, config as C, db, intelligence as I, sources
 
 CADENCE = [  # EvolvWorks workbook sequence: email and LinkedIn run in parallel
     (1, 0, "linkedin", "Connection note that refers to the signal. No pitch."),
-    (2, 0, "email", "First email in a formal, professional banking tone (like a relationship manager at a bank): 3 to 4 short sentences, 'Dear <first name>', no slang, no exclamation marks. State what we noticed (cite the signal, its source and date) and why it may matter to their India exposure. Informative, not a pitch: no product names, no urgency, no meeting request. Close with one optional offer to share the source notes, and a formal sign-off ('Kind regards') with the sender's name as a placeholder."),
+    (2, 0, "email", "First email in a formal, professional banking tone: 'Dear <first name>', then one sentence introducing Kotak Custody Services, part of Kotak Mahindra Bank, and its custody and fund services for international investors in India; then one sentence noticing the signal (cite it with its source and date) and saying it is a good opportunity to connect; then 'Would you be open to a brief introductory conversation?'; sign off 'Kind regards', '[Your name]', 'Kotak Custody Services'. Only state facts from the cited signal; no unverified claims, no urgency, no exclamation marks."),
     (3, 3, "linkedin", "Share a relevant asset from the content library."),
     (4, 6, "email", "Case study or checklist matched to the persona's stage."),
     (5, 10, "linkedin", "Short question about the use case."),
@@ -102,8 +102,8 @@ def draft_sequence(tenant_id, contact_id, opportunity_id=None, user=None, progre
             subject = "%s and %s" % (acc["name"], sig["type_label"].split("/")[0].strip().lower()) if ch == "email" else ""
             body = {
                 1: "Hi %s, I saw %s's news (%s). I work with teams going through similar changes and would value connecting." % (first, acc["name"], sig["title"][:120]),
-                2: "Dear %s,\n\nWe noticed %s (%s, %s). We thought this may be of interest in relation to how %s manages its India exposure.\n\nIf it would be helpful, we would be glad to share the source notes.\n\nKind regards,\n[Sender name]" % (
-                    first, sig["title"][:140], sig["publisher"], I._fmt_date(sig.get("published_at")), acc["name"]),
+                2: "Dear %s,\n\nI'm reaching out from Kotak Custody Services, part of Kotak Mahindra Bank, to introduce our custody and fund services for international investors in India.\n\nI noticed %s (%s, %s) and thought it would be a good opportunity to connect.\n\nWould you be open to a brief introductory conversation?\n\nKind regards,\n[Your name]\nKotak Custody Services" % (
+                    first, sig["title"][:140], sig["publisher"], I._fmt_date(sig.get("published_at"))),
                 3: "Thought this might be useful given %s's recent move: [resource from the content library]" % acc["name"],
                 4: "Hi %s, following up with a short case study relevant to %s's %s. Happy to share the details if helpful." % (first, acc["name"], sig["type_label"].lower()),
                 5: "Quick question, %s: who on your side is shaping the plan after %s?" % (first, sig["title"][:80]),
