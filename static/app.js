@@ -654,7 +654,7 @@ PAGES.confidence = async () => {
 // ---------- Module 5: accounts
 PAGES.accounts = async () => {
   const [accounts, sigs, lists, contacts] = await Promise.all([records("account", { limit: 1000 }), records("signal", { limit: 2000 }), records("list"), records("contact", { limit: 2000 })]);
-  const f = S.filters.acc || (S.filters.acc = { list: "", q: "", hide: true, min80: true });
+  const f = S.filters.acc || (S.filters.acc = { list: "", q: "", hide: true, min80: false });
   const sc = {}, cc = {};
   sigs.forEach((s) => { if (s.account_id) sc[s.account_id] = (sc[s.account_id] || 0) + 1; });
   contacts.forEach((c) => { cc[c.account_id] = (cc[c.account_id] || 0) + 1; });
