@@ -170,12 +170,44 @@ def signal_dedup_key(item):
     return re.sub(r"\W+", "", item["title"].lower())[:120]
 
 
+_STORY_STOP = {"the", "and", "for", "with", "from", "that", "this", "its", "are", "was", "has", "have", "into", "over",
+               "after", "about", "new", "more", "than", "will", "their", "your", "his", "her"}
+
+
+def _story_tokens(title):
+    out = set()
+    for w in re.findall(r"[a-z]+|\d+", (title or "").lower()):
+        if w.isdigit():
+            out.add(w)
+        elif len(w) >= 3 and w not in _STORY_STOP:
+            out.add(w)
+    return out
+
+
+def is_same_story(a, b):
+    """Two headlines about the same event (different publishers) share most of their key words and figures."""
+    ta, tb = _story_tokens(a), _story_tokens(b)
+    if not ta or not tb:
+        return False
+    shared = ta & tb
+    return len(shared) >= 3 and len(shared) / len(ta | tb) >= 0.4
+
+
 def ingest_items(tenant, items, user=None, progress=None, flt=None, stats=None, scan_id=None):
     """Classify fetched items and store the relevant ones as signals. Returns stored signals.
     flt (scan configuration) drops items whose type or strength was not selected; stats collects the counts per step."""
     cfg, tid = tenant["config"], tenant["id"]
     stats = stats if stats is not None else {}
     fresh = [i for i in items if not db.find_by_dedup(tid, "signal", signal_dedup_key(i))]
+    # Same story from another publisher (different headline) is one signal, not two.
+    known = [s.get("title", "") for s in db.find(tid, "signal", limit=2000)]
+    unique = []
+    for i in fresh:
+        if any(is_same_story(i["title"], t) for t in known):
+            continue
+        known.append(i["title"])
+        unique.append(i)
+    fresh = unique
     stats.update(duplicates=len(items) - len(fresh), not_relevant=0, type_filtered=0, strength_filtered=0, stored=0)
     if not fresh:
         return [], 0
@@ -464,9 +496,20 @@ def refresh_confidence_unlinked(tenant):
 ECOSYSTEM_ROLES = ["End company", "Facility / site", "Operator / service provider", "Procurement path", "Incumbent vendor"]
 
 
+# Client rule: never add brokers, service providers, stock management or fund management companies.
+EXCLUDED_COMPANY_TERMS = ("broker", "brokerage", "stock management", "stock manager", "fund management", "fund manager", "service provider")
+
+
+def is_excluded_company(name):
+    n = (name or "").lower()
+    return any(t in n for t in EXCLUDED_COMPANY_TERMS)
+
+
 def get_or_create_account(tenant, name, origin="signal", website=""):
     key = norm_company(name)
     if not key or key in ("unidentified",):
+        return None
+    if is_excluded_company(name):
         return None
     data = {
         "name": name.strip(), "website": website, "origin": origin,

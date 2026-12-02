@@ -127,10 +127,15 @@ function summarize(r) {
 }
 
 // ------------------------------------------------------------ routing
+// Sidebar follows the two flows: 02 Fund & custody signals and 03 Personalized relationship activation.
+// Other pages stay reachable by direct link; they are only hidden from the menu.
 const NAV = [
   ["Overview", [["dashboard", "Dashboard", "◎"]]],
-  ["GTM workflow", [["setup", "Client setup", 1], ["signals", "Buying signals", 2], ["opportunities", "Opportunities", 3],
-    ["accounts", "Accounts", 4], ["people", "Decision makers", 5], ["scoring", "Scoring", 6],
+  ["02 · Fund & custody signals", [["signals", "Spot fund signals", 1], ["opportunities", "Verify opportunities", 2],
+    ["accounts", "Enrich fund profiles", 3], ["approvals", "Route to RMs", 4]]],
+  ["03 · Personalized relationship activation", [["people", "Detect personal signals", 1], ["review", "Find relevant touchpoints", 2],
+    ["inbox", "Prepare RM brief", 3], ["leads", "Enable warm outreach", 4]]],
+  ["GTM workflow", [["accounts", "Accounts", 4], ["people", "Decision makers", 5], ["scoring", "Scoring", 6],
     ["leads", "Leads", 7], ["approvals", "Human approval · EvolvWorks", 8], ["handover", "Sales handover", 9]]],
   ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation & overview", "⇄"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
 ];
@@ -312,7 +317,29 @@ PAGES.dashboard = async () => {
   return head(esc(S.me.tenant.name), `${esc(m.country)} market · connected GTM pipeline · ${m.verified_signals} verified signals · ${m.verified_contacts} verified decision makers`,
     `<a class="btn" href="#/signals">Review signals</a>`) +
     (!S.me.ai.claude && !S.me.ai.openai ? `<div class="banner">Rule-based mode: signals are fetched live with real source links, but classification uses keyword rules and company names are marked as guesses. Add <span class="mono">ANTHROPIC_API_KEY</span> (and optionally <span class="mono">OPENAI_API_KEY</span>) for AI research, opportunity briefs, outreach and handovers.</div>` : "") +
-    `<div class="flow" style="margin-bottom:14px">${m.funnel.map((f) => `<div class="step"><div class="v">${f.n}</div><div class="l">${esc(f.stage)}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>
+    `<div class="card" style="margin-bottom:12px"><div class="small faint">Program overview · Scope of work &amp; commercial deliverables</div>
+      <div class="small" style="margin-top:6px"><b>Delivery model:</b> Signal detection → verification → enrichment → scoring → RM handoff → activation</div></div>
+    <div class="card" style="margin-bottom:12px"><h2 style="margin:0 0 6px">Use-case feasibility and delivery priorities</h2>
+      <table class="small"><tr><th>Use case</th><th>Feasibility</th><th>Limitation</th></tr>
+        <tr><td>1a. Senior exits and moves at funds</td><td>Yes, high</td><td>India interest is inferred, not confirmed</td></tr>
+        <tr><td>1b. Global PMs talking about India</td><td>Partly, medium</td><td>Platform rules limit scraping; needs a curated list</td></tr>
+        <tr><td>1c. Primary and secondary deals</td><td>Yes, for named deals</td><td>Ordinary market trades are anonymous</td></tr>
+        <tr><td>2a. New India-focus funds at regulators</td><td>Partly, medium to high</td><td>Strategy often not disclosed until after launch</td></tr>
+        <tr><td>2b. India trust formations before the fund</td><td>Proxy only</td><td>No central trust registry; do not present as confirmed</td></tr>
+        <tr><td>3. KDM persona and outreach plan</td><td>Yes, high</td><td>Public data only; GDPR care in EU and UK</td></tr></table>
+      <div class="small" style="margin-top:8px"><b>Deliver now:</b> 1a, 1c, 2a and 3. <b>Pilot:</b> 1b, with a curated watchlist of portfolio managers. <b>Proxy only:</b> 2b.</div>
+      <div class="small faint" style="margin-top:6px">Sovereign funds can be market intelligence rather than direct targets. Compliance: validate prospect information before external engagement; gifts and introductions follow Kotak's internal approval and conduct policies; separate verified facts from inferred interests.</div></div>
+    <div class="grid g2" style="margin-bottom:14px">
+      <div class="card"><div class="small faint">02 · Fund &amp; custody signals</div><h2 style="margin:4px 0 6px">New global fund &amp; India custody intelligence</h2>
+        <p class="small muted" style="margin:0 0 8px">Identify and qualify new funds and India custody opportunities for timely RM engagement.</p>
+        <ol class="small" style="margin:0 0 8px;padding-left:18px"><li>Spot fund signals — find new funds and India custody opportunities.</li><li>Verify opportunities — check sources, entities and events.</li><li>Enrich fund profiles — add strategy, India relevance and key contacts.</li><li>Route to RMs — score leads and suggest next steps.</li></ol>
+        <div class="small"><b>RM outcome:</b> a sourced, scored opportunity with a clear RM owner and recommended next action.</div></div>
+      <div class="card"><div class="small faint">03 · Personalized relationship activation</div><h2 style="margin:4px 0 6px">Client nurture &amp; persona-based relationship building</h2>
+        <p class="small muted" style="margin:0 0 8px">Turn public prospect signals into relevant touchpoints and practical RM follow-up.</p>
+        <ol class="small" style="margin:0 0 8px;padding-left:18px"><li>Detect personal signals — public posts, media quotes, board roles, events, interests and stated needs.</li><li>Find relevant touchpoints — make Kotak's outreach personal and timely.</li><li>Prepare RM brief — rank sourced signals, contacts and matched touchpoints by priority.</li><li>Enable warm outreach — introductions, fireside chats or research packs for RM follow-up.</li></ol>
+        <div class="small"><b>RM outcome:</b> a relationship brief that helps RMs open conversations cold outreach may not.</div></div>
+    </div>
+    <div class="flow" style="margin-bottom:14px">${m.funnel.map((f) => `<div class="step"><div class="v">${f.n}</div><div class="l">${esc(f.stage)}</div></div>`).join('<div class="faint" style="align-self:center">›</div>')}</div>
     <div class="grid g4" style="margin-bottom:12px">
       <div class="card kpi"><div class="l">Hot + High accounts</div><div class="v">${(m.tiers.Hot || 0) + (m.tiers.High || 0)}</div><div class="small faint">${m.tiers.Hot || 0} Hot · ${m.tiers.High || 0} High · ${m.tiers.Medium || 0} Medium</div></div>
       <div class="card kpi"><div class="l">Qualified leads vs target</div><div class="v">${qualified}<span class="faint" style="font-size:15px"> / ${t.qualified_leads || "—"}</span></div><div class="bar"><i style="width:${t.qualified_leads ? Math.min(100, 100 * qualified / t.qualified_leads) : 0}%"></i></div></div>
@@ -537,7 +564,9 @@ function signalCard(s) {
       ${s.company_in_source ? P("ok", "confirmed in source") : P("warn", "not confirmed")}</div>
     <div class="grid g2">
       <div class="facts small"><div class="tag-fact">Fact · from the source</div>“${esc(facts.evidence_quote || s.title)}”${facts.summary && facts.summary !== s.title ? `<div class="muted" style="margin-top:4px">${esc(facts.summary.slice(0, 280))}</div>` : ""}</div>
-      <div class="infer small"><div class="tag-inf">Inference · ${esc(inf.by || "")}</div>Relevance ${inf.relevance || 0}/100. ${esc(inf.relevance_note || "")}<div style="margin-top:4px"><b>Next:</b> ${esc(inf.recommended_action || "")}</div></div>
+      <div class="infer small"><div class="tag-inf">Inference · ${esc(inf.by || "")}</div><b>Why it is relevant</b> (${inf.relevance || 0}/100): ${esc(inf.relevance_note || "")}
+        <div style="margin-top:4px"><b>Opportunity for Kotak:</b> ${esc(inf.recommended_action || "")}</div>
+        <div style="margin-top:4px" class="faint">Suggested classification: ${/sovereign|pension|authority|government|temasek|\bgic\b|norges|adia|investment corporation/i.test(s.account_name || s.title || "") ? "market intelligence (not a direct target)" : "target opportunity for RM action"} · reviewer to confirm</div></div>
     </div>
     ${(s.pipeline || []).length ? `<details style="margin-top:8px"><summary>How this signal was processed (${s.pipeline.length} steps)</summary><ol class="small muted" style="margin:6px 0;padding-left:18px">${s.pipeline.map((p) => `<li><b style="color:var(--text)">${esc(p.step)}</b>: ${esc(p.detail)}</li>`).join("")}</ol></details>` : ""}
     ${s.status === "filtered" ? `<div class="small" style="color:var(--warn);margin-top:6px">Set aside: ${esc(s.filtered_reason || "outside the scan configuration")}</div>` : ""}
@@ -599,7 +628,7 @@ PAGES.confidence = async () => {
 // ---------- Module 5: accounts
 PAGES.accounts = async () => {
   const [accounts, sigs, lists, contacts] = await Promise.all([records("account", { limit: 1000 }), records("signal", { limit: 2000 }), records("list"), records("contact", { limit: 2000 })]);
-  const f = S.filters.acc || (S.filters.acc = { list: "", q: "", hide: true });
+  const f = S.filters.acc || (S.filters.acc = { list: "", q: "", hide: true, min80: true });
   const sc = {}, cc = {};
   sigs.forEach((s) => { if (s.account_id) sc[s.account_id] = (sc[s.account_id] || 0) + 1; });
   contacts.forEach((c) => { cc[c.account_id] = (cc[c.account_id] || 0) + 1; });
@@ -607,12 +636,14 @@ PAGES.accounts = async () => {
   if (f.list) rows = rows.filter((a) => (a.lists || []).includes(f.list));
   if (f.q) rows = rows.filter((a) => a.name.toLowerCase().includes(f.q.toLowerCase()));
   if (f.hide) rows = rows.filter((a) => !a.excluded);
+  if (f.min80) rows = rows.filter((a) => ((a.score || {}).total || 0) >= 80);
   rows.sort((a, b) => ((b.score || {}).total || 0) - ((a.score || {}).total || 0));
   return head("Accounts", "Organisations behind the opportunities. Discovered from signals or added by you, grouped into lists and research projects.",
     `${can("write") ? `<button class="btn" data-act="newlist">+ New list</button><button class="btn primary" data-act="addaccount">+ Add account</button>` : ""}<a class="btn" href="/api/export/account.csv">Export CSV</a>`) +
     `<div class="card" style="margin-bottom:12px"><div class="row"><input id="fa_q" placeholder="Search accounts" value="${esc(f.q)}" style="flex:2;min-width:180px">
       <select id="fa_l" style="flex:1;min-width:160px"><option value="">All accounts</option>${lists.map((l) => `<option value="${l.id}" ${f.list === l.id ? "selected" : ""}>${esc(l.name)}</option>`).join("")}</select>
-      <label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="fa_h" style="width:auto" ${f.hide ? "checked" : ""}> Hide excluded</label></div></div>
+      <label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="fa_h" style="width:auto" ${f.hide ? "checked" : ""}> Hide excluded</label>
+      <label class="row small" style="margin:0;font-weight:500"><input type="checkbox" id="fa_80" style="width:auto" ${f.min80 ? "checked" : ""}> Score 80+ only</label></div></div>
     <div class="card tablewrap">${rows.length ? `<table><tr><th>Account</th><th>Tier</th><th class="num">Score</th><th>Confidence</th><th class="num">Signals</th><th class="num">People</th><th>Website</th><th>Origin</th></tr>
       ${rows.map((a) => `<tr class="click" data-go="#/account/${a.id}"><td><b>${esc(a.name)}</b>${a.excluded ? " " + P("bad", "excluded") : ""}<div class="small faint">${esc((a.facts || {}).industry || "")}</div></td>
         <td>${tierPill((a.score || {}).tier)}</td><td class="num">${(a.score || {}).total ?? "—"}</td><td>${bandPill((a.search_confidence || {}).band)}</td>
@@ -623,6 +654,7 @@ AFTER.accounts = () => {
   const f = S.filters.acc;
   document.getElementById("fa_l").onchange = (e) => { f.list = e.target.value; render(); };
   document.getElementById("fa_h").onchange = (e) => { f.hide = e.target.checked; render(); };
+  document.getElementById("fa_80").onchange = (e) => { f.min80 = e.target.checked; render(); };
   document.getElementById("fa_q").onkeydown = (e) => { if (e.key === "Enter") { f.q = e.target.value; render(); } };
 };
 
