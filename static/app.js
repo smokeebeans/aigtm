@@ -343,6 +343,18 @@ PAGES.dashboard = async () => {
         <tr><td>3. KDM persona and outreach plan</td><td>Yes, high</td><td>Public data only; GDPR care in EU and UK</td></tr></table>
       <div class="small" style="margin-top:8px"><b>Deliver now:</b> 1a, 1c, 2a and 3. <b>Pilot:</b> 1b, with a curated watchlist of portfolio managers. <b>Proxy only:</b> 2b.</div>
       <div class="small faint" style="margin-top:6px">Sovereign funds can be market intelligence rather than direct targets. Compliance: validate prospect information before external engagement; gifts and introductions follow Kotak's internal approval and conduct policies; separate verified facts from inferred interests.</div></div>
+    <div class="card" style="margin-bottom:12px"><div class="small faint">Prospect brief · September 2026 · professional signals only</div>
+      <h2 style="margin:4px 0 6px">Sachee Trivedi</h2>
+      <p class="small muted" style="margin:0 0 8px">Founder &amp; CIO, Trident Capital Investments (Luxembourg). Board member, Paytm and the Indian Business Chamber of Luxembourg. Objective: turn public professional signals into relationship-building opportunities aligned with Kotak Wholesale Banking.</p>
+      <table class="small"><tr><th>Signal (public, professional)</th><th>What Kotak can offer</th><th>Why it works</th></tr>
+        <tr><td>Stated fundraising need</td><td>2–3 warm introductions to relevant Kotak family offices or wealth clients</td><td>Addresses a stated professional need</td></tr>
+        <tr><td>New board roles (Paytm, Luxembourg Chamber)</td><td>Invite to moderate or join a Kotak investor fireside chat</td><td>Connects her board profile to Kotak's investor network</td></tr>
+        <tr><td>Media visibility (Moneycontrol and financial media)</td><td>A concise investor brief referencing 2–3 points from her recent appearances</td><td>Based on her actual public views</td></tr>
+        <tr><td>India AI and digital infrastructure interest</td><td>Tailored Kotak research pack on India's AI and digital infrastructure</td><td>Matches her India professional interest</td></tr>
+        <tr><td>Investment orientation (long-term, value)</td><td>Kotak Institutional Equities 3-month research access for her sectors</td><td>Supports her ongoing investment work</td></tr>
+        <tr><td>Founding member, 100 Women in Finance</td><td>Sponsorship or a guest talk for students on women in finance</td><td>Matches her professional mentoring interests</td></tr></table>
+      <div class="small" style="margin-top:8px"><b>Strongest move:</b> invite her to speak at a Kotak investor dinner on "India: Structural Growth, Cyclical Market" (Luxembourg, London or Mumbai).</div>
+      <div class="small faint" style="margin-top:6px">Validate all information before external engagement. Gifts, introductions and invitations follow Kotak's internal compliance and approval policies. Personal interests are deliberately not recorded here.</div></div>
     <div class="grid g2" style="margin-bottom:14px">
       <div class="card"><div class="small faint">02 · Fund &amp; custody signals</div><h2 style="margin:4px 0 6px">New global fund &amp; India custody intelligence</h2>
         <p class="small muted" style="margin:0 0 8px">Identify and qualify new funds and India custody opportunities for timely RM engagement.</p>
