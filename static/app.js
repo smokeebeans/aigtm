@@ -727,6 +727,10 @@ const FUND_FORMATIONS = [
   { fund: "M&G Catalyst Growth Equity Fund", manager: "M&G Investments (UK)", date: "24 Nov 2026 · first close, $900m", publisher: "Professional Pensions", source: "https://www.professionalpensions.com/news/4539425/gs-catalyst-raises-usd900m-scale-innovative-private-companies" },
   { fund: "Roundhill S&P 500 Defensive Income ETF (DINK)", manager: "Roundhill Investments (US)", date: "1 Dec 2026 · launched", publisher: "FF News", source: "https://ffnews.com/news/roundhill-investments-launches-s-p-500-defensive-income-etf-dink-534c4898" },
   { fund: "WisdomTree Global Defined Return Autocallable Active UCITS ETF (GDRT)", manager: "WisdomTree (US-listed, UK and Europe operations)", date: "1 Dec 2026 · trading on Xetra, Borsa Italiana and SIX; LSE listing 2 Dec", publisher: "ETF Express", source: "https://etfexpress.com/2026/12/01/wisdomtree-expands-autocallable-etf-range/" },
+  { fund: "Zacks All-Cap Core ETF (ALLZ)", manager: "Zacks Investment Management (US)", date: "21 Nov 2026 · launched", publisher: "ETF Express", source: "https://etfexpress.com/2026/11/26/us-etf-launches-from-19th-to-26th-november-2026/" },
+  { fund: "Zacks Small-Cap Core ETF (ZCAP)", manager: "Zacks Investment Management (US)", date: "21 Nov 2026 · launched", publisher: "ETF Express", source: "https://etfexpress.com/2026/11/26/us-etf-launches-from-19th-to-26th-november-2026/" },
+  { fund: "AB Equity Income ETF (DIVA)", manager: "AllianceBernstein (US)", date: "24 Nov 2026 · launched", publisher: "ETF Express", source: "https://etfexpress.com/2026/11/26/us-etf-launches-from-19th-to-26th-november-2026/" },
+  { fund: "Harbor Arena Structured Income ETF (YLDS)", manager: "Harbor Capital Advisors (US)", date: "20 Nov 2026 · launched", publisher: "ETF Express", source: "https://etfexpress.com/2026/11/26/us-etf-launches-from-19th-to-26th-november-2026/" },
 ];
 PAGES.formation = async () => head("New fund formations", "Funds newly registered or approved, managed by US and Europe companies. Each entry needs a source link checked by a person.", "") +
   (FUND_FORMATIONS.length
