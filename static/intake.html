@@ -69,6 +69,9 @@
         <div class="q"><label for="a_markets">Primary markets covered</label><input type="text" id="a_markets" name="markets"></div>
         <div class="q"><label for="a_linkedin">Your LinkedIn profile URL</label><input type="url" id="a_linkedin" name="rm_linkedin" placeholder="https://"></div>
         <div class="q"><label for="a_multi">One region or several jurisdictions? Please specify.</label><input type="text" id="a_multi" name="jurisdictions"></div>
+        <div class="q"><label for="a_regional">Regional RM for this coverage (if different from you)</label><input type="text" id="a_regional" name="regional_rm"></div>
+        <div class="q"><label for="a_clients">Approximately how many existing clients or prospects should we monitor?</label><input type="text" id="a_clients" name="client_count"></div>
+        <div class="q"><label for="a_tkw">Team or desk you cover (for example: custody, FX, securities services)</label><input type="text" id="a_tkw" name="desk"></div>
       </div>
     </section>
 
@@ -103,6 +106,31 @@
         <div class="q"><label for="b_freq">How often would you like intelligence?</label>
           <select id="b_freq" name="frequency"><option value="">Choose</option><option>Daily alerts for important developments</option><option>Weekly consolidated update</option><option>Fortnightly</option><option>Monthly</option><option>Event-based alerts only</option></select></div>
       </div>
+      <div class="q"><label>Which regulators or sources should we use? (select all that apply)</label>
+        <div class="opts">
+          <label><input type="checkbox" name="src" value="SEBI (India)"> SEBI (India)</label>
+          <label><input type="checkbox" name="src" value="MCA (India)"> MCA (India)</label>
+          <label><input type="checkbox" name="src" value="NSE / BSE disclosures"> NSE / BSE disclosures</label>
+          <label><input type="checkbox" name="src" value="SEC EDGAR / IAPD (US)"> SEC EDGAR / IAPD (US)</label>
+          <label><input type="checkbox" name="src" value="FCA register (UK)"> FCA register (UK)</label>
+          <label><input type="checkbox" name="src" value="MAS (Singapore)"> MAS (Singapore)</label>
+          <label><input type="checkbox" name="src" value="Luxembourg / Ireland registers"> Luxembourg / Ireland registers</label>
+          <label><input type="checkbox" name="src" value="Mauritius / UAE / Cayman registers"> Mauritius / UAE / Cayman registers</label>
+          <label><input type="checkbox" name="src" value="Trade press and news"> Trade press and news</label>
+          <label><input type="checkbox" name="src" value="Aggregator platforms"> Aggregator platforms</label>
+        </div></div>
+      <div class="grid">
+        <div class="q"><label>Do you want early (pre-announcement) signals where available?</label>
+          <div class="opts">
+            <label><input type="radio" name="preann" value="Yes"> Yes</label>
+            <label><input type="radio" name="preann" value="No – confirmed events only"> No – confirmed events only</label>
+          </div></div>
+        <div class="q"><label>How should we handle sources that update rarely?</label>
+          <div class="opts">
+            <label><input type="radio" name="upd" value="Check on their own schedule"> Check on their own schedule</label>
+            <label><input type="radio" name="upd" value="Check every week regardless"> Check every week regardless</label>
+          </div></div>
+      </div>
       <div class="q"><label for="b_excl">Specific requirements, exclusions or customisations</label><textarea id="b_excl" name="exclusions"></textarea></div>
       <div class="q"><label for="b_comments">Any additional comments or instructions</label><textarea id="b_comments" name="comments"></textarea></div>
     </section>
@@ -112,6 +140,48 @@
       <h2>Data use and consent</h2>
       <p class="note">Public and permitted sources only. Personal information is limited to professional content. Connection and contact details are used only where permitted by GDPR (EU and UK) and the DPDP Act (India).</p>
       <label class="opts"><span><input type="checkbox" name="consent" value="yes" required> I confirm the professional-content and consent rules above apply to my requests. *</span></label>
+    </section>
+
+    <!-- E -->
+    <section class="card">
+      <h2>E. Customisation and country-specific requirements</h2>
+      <p class="note">The core service is common to all RMs. Some customisation is allowed, about 15–20% of the service, so the managed service stays manageable.</p>
+      <div class="q"><label>Which country rules apply to your coverage? (select all that apply)</label>
+        <div class="opts">
+          <label><input type="checkbox" name="cty" value="India"> India</label>
+          <label><input type="checkbox" name="cty" value="United States"> United States</label>
+          <label><input type="checkbox" name="cty" value="United Kingdom / EU (GDPR)"> United Kingdom / EU (GDPR)</label>
+          <label><input type="checkbox" name="cty" value="Singapore"> Singapore</label>
+          <label><input type="checkbox" name="cty" value="Hong Kong"> Hong Kong</label>
+          <label><input type="checkbox" name="cty" value="UAE"> UAE</label>
+          <label><input type="checkbox" name="cty" value="Other"> Other</label>
+        </div></div>
+      <div class="q"><label for="e_notes">Country-specific requirements (one line per country)</label><textarea id="e_notes" name="country_notes"></textarea></div>
+      <div class="q"><label>Which optional add-ons do you want? (within the customisation allowance)</label>
+        <div class="opts">
+          <label><input type="checkbox" name="addon" value="Extra sources for my market"> Extra sources for my market</label>
+          <label><input type="checkbox" name="addon" value="Extra fields in the RM brief"> Extra fields in the RM brief</label>
+          <label><input type="checkbox" name="addon" value="Custom alert wording"> Custom alert wording</label>
+          <label><input type="checkbox" name="addon" value="Extra review step"> Extra review step</label>
+          <label><input type="checkbox" name="addon" value="Language variants of outreach"> Language variants of outreach</label>
+        </div></div>
+      <div class="q"><label for="e_other">Any other customisation (we will confirm whether it fits the allowance)</label><textarea id="e_other" name="other_custom"></textarea></div>
+    </section>
+
+    <!-- F -->
+    <section class="card">
+      <h2>F. Approvals and next steps</h2>
+      <p class="note">Nothing goes into tracking or outreach until the lists are approved.</p>
+      <div class="grid">
+        <div class="q"><label for="f_approver">Who at Kotak approves target and executive lists?</label><input type="text" id="f_approver" name="approver"></div>
+        <div class="q"><label for="f_prashant">Feedback on this form to be shared with</label><input type="text" id="f_prashant" name="feedback_to" value="Prashant / Priyanka"></div>
+      </div>
+      <div class="q"><label>Will you review the proposed target list (500–1,000 accounts)?</label>
+        <div class="opts">
+          <label><input type="radio" name="appr_t" value="Yes"> Yes</label>
+          <label><input type="radio" name="appr_t" value="Delegate to a colleague"> Delegate to a colleague</label>
+          <label><input type="radio" name="appr_t" value="No"> No</label>
+        </div></div>
     </section>
 
     <!-- D -->
@@ -244,6 +314,17 @@
           <label><input type="radio" name="n_out" value="Periodic client updates"> Periodic client updates</label>
         </div></div>
       <div class="q"><label for="n_hi">Clients or prospects that should get higher priority</label><input type="text" id="n_hi" name="n_high"></div>
+      <div class="grid">
+        <div class="q"><label for="n_file">Client list file (name or shared link, if sending a file)</label><input type="text" id="n_file" name="n_file_ref"></div>
+        <div class="q"><label>How often should client updates be sent?</label>
+          <select id="n_freq" name="n_freq"><option value="">Choose</option><option>Event-based only</option><option>Weekly</option><option>Fortnightly</option><option>Monthly</option></select></div>
+      </div>
+      <div class="q"><label>Gifts and hospitality for relationship activation</label>
+        <div class="opts">
+          <label><input type="radio" name="gifts" value="Gifts allowed with approval"> Gifts allowed with Kotak approval</label>
+          <label><input type="radio" name="gifts" value="Non-gift options only"> Non-gift options only</label>
+          <label><input type="radio" name="gifts" value="No relationship activation"> No relationship activation</label>
+        </div></div>
     </section>
 
     <!-- C3 -->
@@ -301,7 +382,15 @@
         <div class="q"><label for="b3_conn"><input type="checkbox" name="b3_conn_on" value="yes"> Identify existing LinkedIn connections between me and target contacts</label></div>
         <div class="q"><label for="b3_excl2">Existing relationships, accounts or contacts to exclude</label><input type="text" id="b3_excl2" name="b3_excl"></div>
       </div>
-      <div class="q"><label for="b3_ex_clients">Existing Kotak clients to exclude from outreach (names, if any)</label><input type="text" id="b3_ex_clients" name="b3_ex_clients"></div>
+      <div class="grid">
+        <div class="q"><label for="b3_ex_clients">Existing Kotak clients to exclude from outreach (names, if any)</label><input type="text" id="b3_ex_clients" name="b3_ex_clients"></div>
+        <div class="q"><label for="b3_assess">How many proposed accounts should I review for fit?</label><input type="text" id="b3_assess" name="b3_assess_count"></div>
+      </div>
+      <div class="q"><label>May we use public professional activity (for example, posts the contact shared or liked) to shape conversation starters?</label>
+        <div class="opts">
+          <label><input type="radio" name="b3_act" value="Yes – professional content only"> Yes – professional content only</label>
+          <label><input type="radio" name="b3_act" value="No"> No</label>
+        </div></div>
       <div class="q"><label>How should I review and approve the proposed list?</label>
         <div class="opts">
           <label><input type="radio" name="b3_review" value="Email review"> Email review</label>
@@ -349,6 +438,10 @@
           <select id="s_size" name="s_size"><option value="">Choose</option><option>Up to 500</option><option>500–1,000</option><option>1,000–2,000</option><option>Other</option></select></div>
         <div class="q"><label for="s_freq">Reporting frequency</label>
           <select id="s_freq" name="s_freq"><option value="">Choose</option><option>Immediate alerts for important changes</option><option>Weekly consolidated update</option><option>Monthly summary</option></select></div>
+      </div>
+      <div class="grid">
+        <div class="q"><label for="s_add">Names you want to add to the proposed list</label><input type="text" id="s_add" name="s_add"></div>
+        <div class="q"><label for="s_excl_p">Executives or organisations to exclude</label><input type="text" id="s_excl_p" name="s_excl_p"></div>
       </div>
       <div class="q"><label>Review the executive list before tracking begins?</label>
         <div class="opts">
@@ -411,6 +504,14 @@
           <label><input type="checkbox" name="d_info" value="Source / evidence links" checked> Source / evidence links</label>
           <label><input type="checkbox" name="d_info" value="Potential banking / custody opportunity" checked> Potential banking / custody opportunity</label>
         </div></div>
+      <div class="grid">
+        <div class="q"><label>Include private-market deals?</label>
+          <div class="opts">
+            <label><input type="radio" name="d_priv" value="Yes"> Yes</label>
+            <label><input type="radio" name="d_priv" value="No"> No</label>
+          </div></div>
+        <div class="q"><label for="d_ex_part">Participants or sectors to exclude</label><input type="text" id="d_ex_part" name="d_excl"></div>
+      </div>
       <div class="q"><label for="d_freq">How often should I receive deal alerts?</label>
         <select id="d_freq" name="d_freq"><option value="">Choose</option><option>Immediate alerts</option><option>Daily</option><option>Weekly</option><option>Event-based only</option></select></div>
     </section>
@@ -477,6 +578,11 @@
       C4_senior: { industries: val('s_ind'), geographies: val('s_geo'), seniority: checked('s_sen'), functions: val('s_fn'), executive_list: radio('s_list'), movements: checked('s_mv'), list_size: val('s_size'), frequency: val('s_freq'), review_before_tracking: radio('s_rev') },
       C5_deals: { categories: checked('d_cat'), markets: checked('d_mkt'), minimum_value: val('d_min'), side: radio('d_side'), participants: checked('d_part'), sectors: val('d_sec'), examples: val('d_examples'), report_fields: checked('d_info'), frequency: val('d_freq') },
       D_working: { contact: val('pref_contact'), timezone: val('timezone'), backup: val('backup_contact'), systems: val('systems'), start: val('start_date'), weekly_capacity: val('weekly_capacity'), reviewer: radio('reviewer'), languages: checked('lang'), success_90_days: val('success_90_days'), avoid: val('avoid'), review_meeting: radio('review_meet') },
+      E_customisation: { countries: checked('cty'), country_notes: val('e_notes'), addons: checked('addon'), other: val('e_other') },
+      F_approvals: { approver: val('f_approver'), feedback_to: val('f_prashant'), review_target_list: radio('appr_t') },
+      sources: checked('src'), pre_announcements: radio('preann'), rare_update_handling: radio('upd'),
+      gifts_policy: radio('gifts'), client_update_frequency: val('n_freq'), client_list_ref: val('n_file_ref'),
+      public_activity_permission: radio('b3_act'), senior_names_to_add: val('s_add'), senior_exclusions: val('s_excl_p'), private_market_deals: radio('d_priv'), deal_exclusions: val('d_excl'), regional_rm: val('regional_rm'), client_count: val('client_count'), desk: val('desk'),
       submitted_at: new Date().toISOString()
     };
   }
