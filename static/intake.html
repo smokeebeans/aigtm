@@ -73,6 +73,10 @@
         <div class="q"><label for="a_regional">Regional RM for this coverage (if different from you)</label><input type="text" id="a_regional" name="regional_rm"></div>
         <div class="q"><label for="a_clients">Approximately how many existing clients or prospects should we monitor?</label><input type="text" id="a_clients" name="client_count"></div>
         <div class="q"><label for="a_tkw">Team or desk you cover (for example: custody, FX, securities services)</label><input type="text" id="a_tkw" name="desk"></div>
+        <div class="q"><label for="a_seniority">Your role level</label>
+          <select id="a_seniority" name="role_level"><option value="">Choose</option><option>Relationship Manager</option><option>Senior Relationship Manager</option><option>Director / Head of coverage</option></select></div>
+        <div class="q"><label for="a_mgr">Line manager (name)</label><input type="text" id="a_mgr" name="manager"></div>
+        <div class="q"><label for="a_years">Years covering these clients</label><select id="a_years" name="years"><option value="">Choose</option><option>Less than 1</option><option>1–3</option><option>3–5</option><option>More than 5</option></select></div>
       </div>
     </section>
 
@@ -132,6 +136,25 @@
             <label><input type="radio" name="upd" value="Check every week regardless"> Check every week regardless</label>
           </div></div>
       </div>
+      <div class="grid">
+        <div class="q"><label for="b_fit">What makes an opportunity a good fit for you? (size, type, geography)</label><textarea id="b_fit" name="good_fit"></textarea></div>
+        <div class="q"><label for="b_avoid">What should we never send you?</label><textarea id="b_avoid" name="never_send"></textarea></div>
+      </div>
+      <div class="grid">
+        <div class="q"><label>Which priority level should trigger an alert?</label>
+          <select id="b_thresh" name="alert_threshold"><option value="">Choose</option><option>Strong only</option><option>Strong and Medium</option><option>All, including Nurture</option></select></div>
+        <div class="q"><label>Preferred format for each opportunity</label>
+          <select id="b_format" name="output_format"><option value="">Choose</option><option>Short email (plain text)</option><option>One-page brief</option><option>Dashboard view</option><option>Spreadsheet row</option></select></div>
+        <div class="q"><label>Maximum alerts you want per week</label>
+          <select id="b_max" name="max_per_week"><option value="">Choose</option><option>1–3</option><option>4–7</option><option>8–12</option><option>No limit</option></select></div>
+        <div class="q"><label>How quickly do you need to act after an alert?</label>
+          <select id="b_speed" name="action_window"><option value="">Choose</option><option>Same day</option><option>Within 3 days</option><option>Within 1 week</option><option>No fixed window</option></select></div>
+      </div>
+      <div class="q"><label>Would you like the scoring reasons shown with each opportunity?</label>
+        <div class="opts">
+          <label><input type="radio" name="score_reasons" value="Yes"> Yes</label>
+          <label><input type="radio" name="score_reasons" value="No – short summary only"> No – short summary only</label>
+        </div></div>
       <div class="q"><label for="b_excl">Specific requirements, exclusions or customisations</label><textarea id="b_excl" name="exclusions"></textarea></div>
       <div class="q"><label for="b_comments">Any additional comments or instructions</label><textarea id="b_comments" name="comments"></textarea></div>
     </section>
@@ -141,6 +164,33 @@
       <h2>Data use and consent</h2>
       <p class="note">Public and permitted sources only. Personal information is limited to professional content. Connection and contact details are used only where permitted by GDPR (EU and UK) and the DPDP Act (India).</p>
       <label class="opts"><span><input type="checkbox" name="consent" value="yes" required> I confirm the professional-content and consent rules above apply to my requests. *</span></label>
+    </section>
+
+    <!-- G -->
+    <section class="card">
+      <h2>G. Compliance, data and reporting</h2>
+      <p class="note">Helps us set retention, rights requests and the reporting pack.</p>
+      <div class="grid">
+        <div class="q"><label>How long should answers and lists be kept?</label>
+          <select id="g_ret" name="retention"><option value="">Choose</option><option>Duration of the pilot only</option><option>6 months after the pilot</option><option>12 months after the pilot</option><option>As Kotak policy requires</option></select></div>
+        <div class="q"><label>Who handles data-subject requests (access, correction, erasure)?</label><input type="text" id="g_dsr" name="dsr_contact"></div>
+        <div class="q"><label>How often should you receive a performance report?</label>
+          <select id="g_rep" name="report_frequency"><option value="">Choose</option><option>Weekly</option><option>Fortnightly</option><option>Monthly</option><option>Quarterly</option></select></div>
+        <div class="q"><label>Which measures matter most in the report?</label>
+          <div class="opts">
+            <label><input type="checkbox" name="g_meas" value="Opportunities received"> Opportunities received</label>
+            <label><input type="checkbox" name="g_meas" value="Opportunities accepted"> Opportunities accepted</label>
+            <label><input type="checkbox" name="g_meas" value="Meetings or replies"> Meetings or replies</label>
+            <label><input type="checkbox" name="g_meas" value="Pipeline value"> Pipeline value</label>
+            <label><input type="checkbox" name="g_meas" value="Data quality issues"> Data quality issues</label>
+          </div></div>
+      </div>
+      <div class="q"><label>Would you like to review the programme after the pilot?</label>
+        <div class="opts">
+          <label><input type="radio" name="g_review" value="Yes – at week 13"> Yes – at week 13</label>
+          <label><input type="radio" name="g_review" value="Yes – at week 26"> Yes – at week 26</label>
+          <label><input type="radio" name="g_review" value="No"> No</label>
+        </div></div>
     </section>
 
     <!-- E -->
@@ -272,6 +322,19 @@
           <label><input type="radio" name="f_recent" value="Last 90 days"> Last 90 days</label>
           <label><input type="radio" name="f_recent" value="Last 6 months"> Last 6 months</label>
         </div></div>
+      <div class="q"><label>Which custody or fund-services products matter most to you?</label>
+        <div class="opts">
+          <label><input type="checkbox" name="f_prod" value="Fund custody"> Fund custody</label>
+          <label><input type="checkbox" name="f_prod" value="FPI custody"> FPI custody</label>
+          <label><input type="checkbox" name="f_prod" value="Depository services"> Depository services</label>
+          <label><input type="checkbox" name="f_prod" value="Fund administration"> Fund administration</label>
+          <label><input type="checkbox" name="f_prod" value="Cash and FX for funds"> Cash and FX for funds</label>
+        </div></div>
+      <div class="grid">
+        <div class="q"><label>How early do you want to hear about a new fund?</label>
+          <select id="f_lead" name="lead_time"><option value="">Choose</option><option>At registration</option><option>At launch</option><option>At first close or first investment</option><option>Any stage</option></select></div>
+        <div class="q"><label for="f_regs">Any regulator or register you already use yourself</label><input type="text" id="f_regs" name="own_registers"></div>
+      </div>
       <div class="grid">
         <div class="q"><label for="f_excl">Funds, categories or jurisdictions to exclude</label><input type="text" id="f_excl" name="f_excl"></div>
         <div class="q"><label for="f_ex">Examples of relevant funds or opportunities</label><input type="text" id="f_ex" name="f_examples"></div>
@@ -315,6 +378,20 @@
           <label><input type="radio" name="n_out" value="Periodic client updates"> Periodic client updates</label>
         </div></div>
       <div class="q"><label for="n_hi">Clients or prospects that should get higher priority</label><input type="text" id="n_hi" name="n_high"></div>
+      <div class="grid">
+        <div class="q"><label for="n_protect">Relationships to protect (do not contact without my approval)</label><input type="text" id="n_protect" name="protected"></div>
+        <div class="q"><label>Who owns the relationship today?</label>
+          <div class="opts">
+            <label><input type="radio" name="n_owner" value="I do"> I do</label>
+            <label><input type="radio" name="n_owner" value="Another RM in my team"> Another RM in my team</label>
+            <label><input type="radio" name="n_owner" value="Another desk"> Another desk</label>
+          </div></div>
+      </div>
+      <div class="q"><label>Level of detail for each client</label>
+        <div class="opts">
+          <label><input type="radio" name="n_depth" value="Company level only"> Company level only</label>
+          <label><input type="radio" name="n_depth" value="Company and key people"> Company and key people</label>
+        </div></div>
       <div class="grid">
         <div class="q"><label for="n_file">Client list file (name or shared link, if sending a file)</label><input type="text" id="n_file" name="n_file_ref"></div>
         <div class="q"><label>How often should client updates be sent?</label>
@@ -386,6 +463,11 @@
       <div class="grid">
         <div class="q"><label for="b3_ex_clients">Existing Kotak clients to exclude from outreach (names, if any)</label><input type="text" id="b3_ex_clients" name="b3_ex_clients"></div>
         <div class="q"><label for="b3_assess">How many proposed accounts should I review for fit?</label><input type="text" id="b3_assess" name="b3_assess_count"></div>
+      </div>
+      <div class="grid">
+        <div class="q"><label>Tone for outreach drafts</label>
+          <select id="b3_tone" name="tone"><option value="">Choose</option><option>Formal, banking style</option><option>Warm and professional</option><option>Short and direct</option></select></div>
+        <div class="q"><label for="b3_sign">Name and title to sign outreach drafts</label><input type="text" id="b3_sign" name="signature"></div>
       </div>
       <div class="q"><label>May we use public professional activity (for example, posts the contact shared or liked) to shape conversation starters?</label>
         <div class="opts">
@@ -631,6 +713,10 @@
       gifts_policy: radio('gifts'), client_update_frequency: val('n_freq'), client_list_ref: val('n_file_ref'),
       public_activity_permission: radio('b3_act'), senior_names_to_add: val('s_add'), senior_exclusions: val('s_excl_p'), private_market_deals: radio('d_priv'), deal_exclusions: val('d_excl'), regional_rm: val('regional_rm'), client_count: val('client_count'), desk: val('desk'),
       other_comments: (function () { var o = {}; form.querySelectorAll('[data-other-text]').forEach(function (t) { if (t.value.trim() && !t.classList.contains('hidden')) o[t.getAttribute('data-other-text')] = t.value.trim(); }); return o; })(),
+      G_compliance: { retention: val('retention'), dsr_contact: val('dsr_contact'), report_frequency: val('report_frequency'), report_measures: checked('g_meas'), review_after_pilot: radio('g_review') },
+      role: { level: val('role_level'), manager: val('manager'), years: val('years') },
+      fit: { good_fit: val('good_fit'), never_send: val('never_send'), alert_threshold: val('alert_threshold'), output_format: val('output_format'), max_per_week: val('max_per_week'), action_window: val('action_window'), scoring_reasons: radio('score_reasons') },
+      custody_products: checked('f_prod'), lead_time: val('lead_time'), own_registers: val('own_registers'), protected_relationships: val('protected'), relationship_owner: radio('n_owner'), detail_level: radio('n_depth'), outreach_tone: val('tone'), outreach_signature: val('signature'),
       submitted_at: new Date().toISOString()
     };
   }
