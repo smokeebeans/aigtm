@@ -166,33 +166,6 @@
       <label class="opts"><span><input type="checkbox" name="consent" value="yes" required> I confirm the professional-content and consent rules above apply to my requests. *</span></label>
     </section>
 
-    <!-- G -->
-    <section class="card">
-      <h2>G. Compliance, data and reporting</h2>
-      <p class="note">Helps us set retention, rights requests and the reporting pack.</p>
-      <div class="grid">
-        <div class="q"><label>How long should answers and lists be kept?</label>
-          <select id="g_ret" name="retention"><option value="">Choose</option><option>Duration of the pilot only</option><option>6 months after the pilot</option><option>12 months after the pilot</option><option>As Kotak policy requires</option></select></div>
-        <div class="q"><label>Who handles data-subject requests (access, correction, erasure)?</label><input type="text" id="g_dsr" name="dsr_contact"></div>
-        <div class="q"><label>How often should you receive a performance report?</label>
-          <select id="g_rep" name="report_frequency"><option value="">Choose</option><option>Weekly</option><option>Fortnightly</option><option>Monthly</option><option>Quarterly</option></select></div>
-        <div class="q"><label>Which measures matter most in the report?</label>
-          <div class="opts">
-            <label><input type="checkbox" name="g_meas" value="Opportunities received"> Opportunities received</label>
-            <label><input type="checkbox" name="g_meas" value="Opportunities accepted"> Opportunities accepted</label>
-            <label><input type="checkbox" name="g_meas" value="Meetings or replies"> Meetings or replies</label>
-            <label><input type="checkbox" name="g_meas" value="Pipeline value"> Pipeline value</label>
-            <label><input type="checkbox" name="g_meas" value="Data quality issues"> Data quality issues</label>
-          </div></div>
-      </div>
-      <div class="q"><label>Would you like to review the programme after the pilot?</label>
-        <div class="opts">
-          <label><input type="radio" name="g_review" value="Yes – at week 13"> Yes – at week 13</label>
-          <label><input type="radio" name="g_review" value="Yes – at week 26"> Yes – at week 26</label>
-          <label><input type="radio" name="g_review" value="No"> No</label>
-        </div></div>
-    </section>
-
     <!-- E -->
     <section class="card">
       <h2>E. Customisation and country-specific requirements</h2>
@@ -225,7 +198,6 @@
       <p class="note">Nothing goes into tracking or outreach until the lists are approved.</p>
       <div class="grid">
         <div class="q"><label for="f_approver">Who at Kotak approves target and executive lists?</label><input type="text" id="f_approver" name="approver"></div>
-        <div class="q"><label for="f_prashant">Feedback on this form to be shared with</label><input type="text" id="f_prashant" name="feedback_to" value="Prashant / Priyanka"></div>
       </div>
       <div class="q"><label>Will you review the proposed target list (500–1,000 accounts)?</label>
         <div class="opts">
@@ -708,12 +680,11 @@
       C5_deals: { categories: checked('d_cat'), markets: checked('d_mkt'), minimum_value: val('d_min'), side: radio('d_side'), participants: checked('d_part'), sectors: val('d_sec'), examples: val('d_examples'), report_fields: checked('d_info'), frequency: val('d_freq') },
       D_working: { contact: val('pref_contact'), timezone: val('timezone'), backup: val('backup_contact'), systems: val('systems'), start: val('start_date'), weekly_capacity: val('weekly_capacity'), reviewer: radio('reviewer'), languages: checked('lang'), success_90_days: val('success_90_days'), avoid: val('avoid'), review_meeting: radio('review_meet') },
       E_customisation: { countries: checked('cty'), country_notes: val('e_notes'), addons: checked('addon'), other: val('e_other') },
-      F_approvals: { approver: val('f_approver'), feedback_to: val('f_prashant'), review_target_list: radio('appr_t') },
+      F_approvals: { approver: val('f_approver'), review_target_list: radio('appr_t') },
       sources: checked('src'), pre_announcements: radio('preann'), rare_update_handling: radio('upd'),
       gifts_policy: radio('gifts'), client_update_frequency: val('n_freq'), client_list_ref: val('n_file_ref'),
       public_activity_permission: radio('b3_act'), senior_names_to_add: val('s_add'), senior_exclusions: val('s_excl_p'), private_market_deals: radio('d_priv'), deal_exclusions: val('d_excl'), regional_rm: val('regional_rm'), client_count: val('client_count'), desk: val('desk'),
       other_comments: (function () { var o = {}; form.querySelectorAll('[data-other-text]').forEach(function (t) { if (t.value.trim() && !t.classList.contains('hidden')) o[t.getAttribute('data-other-text')] = t.value.trim(); }); return o; })(),
-      G_compliance: { retention: val('retention'), dsr_contact: val('dsr_contact'), report_frequency: val('report_frequency'), report_measures: checked('g_meas'), review_after_pilot: radio('g_review') },
       role: { level: val('role_level'), manager: val('manager'), years: val('years') },
       fit: { good_fit: val('good_fit'), never_send: val('never_send'), alert_threshold: val('alert_threshold'), output_format: val('output_format'), max_per_week: val('max_per_week'), action_window: val('action_window'), scoring_reasons: radio('score_reasons') },
       custody_products: checked('f_prod'), lead_time: val('lead_time'), own_registers: val('own_registers'), protected_relationships: val('protected'), relationship_owner: radio('n_owner'), detail_level: radio('n_depth'), outreach_tone: val('tone'), outreach_signature: val('signature'),
