@@ -41,6 +41,9 @@
   .err { color:#b42318; font-size:14.3px; margin-top:6px; }
   .done { border-left:5px solid var(--brand); }
   .foot { font-size:13.2px; color:var(--muted); margin-top:18px; }
+  .tabmeta { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:0 0 12px; display:grid; gap:4px; font-size:13.2px; }
+  .st { display:inline-block; padding:2px 9px; border-radius:10px; font-size:12px; font-weight:bold; }
+  .st.live { background:#e6f4ea; color:#14532d; } .st.locked { background:#fff4e0; color:#7a4b00; } .st.future { background:#e7e7e7; color:#333; }
   @media print { .actions, header .tag, .no-print { display:none !important; } body { background:#fff; color:#000; } .card { border:1px solid #ccc; } }
 </style>
 </head>
@@ -86,12 +89,12 @@
       <p class="note">Tick the services you want, then give each one a priority: P1 High, P2 Medium, P3 Low.</p>
       <div class="q"><label>Which intelligence services would you like? (select all that apply) *</label>
         <div id="useList">
-          <div class="use"><label><input type="checkbox" name="use" value="core"> New Global Fund &amp; India Custody Intelligence</label><select data-prio="core" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
-          <div class="use"><label><input type="checkbox" name="use" value="formation"> India Trust &amp; Fund Formation Intelligence</label><select data-prio="formation" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
-          <div class="use"><label><input type="checkbox" name="use" value="nurture"> Client Nurture / Relationship Intelligence</label><select data-prio="nurture" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
-          <div class="use"><label><input type="checkbox" name="use" value="broad"> Broad Reach – Target Account Identification &amp; Outreach</label><select data-prio="broad" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
-          <div class="use"><label><input type="checkbox" name="use" value="senior"> Senior Movement Intelligence</label><select data-prio="senior" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
-          <div class="use"><label><input type="checkbox" name="use" value="deals"> Bulk &amp; Block Deal Intelligence</label><select data-prio="deals" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
+          <div class="use"><label><input type="checkbox" name="use" value="core"> New Global Fund &amp; India Custody Intelligence  ·  Tab 1 · Live</label><select data-prio="core" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
+          <div class="use"><label><input type="checkbox" name="use" value="nurture"> Client Nurture / Relationship Intelligence  ·  Tab 2 · Locked until policy is approved</label><select data-prio="nurture" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
+          <div class="use"><label><input type="checkbox" name="use" value="formation"> India Trust &amp; Fund Formation Intelligence  ·  Tab 3 · Future</label><select data-prio="formation" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
+          <div class="use"><label><input type="checkbox" name="use" value="broad"> Broad Reach – Target Account Identification &amp; Outreach  ·  Tab 4 · Live</label><select data-prio="broad" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
+          <div class="use"><label><input type="checkbox" name="use" value="senior"> Senior Movement Intelligence  ·  Tab 5 · Live</label><select data-prio="senior" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
+          <div class="use"><label><input type="checkbox" name="use" value="deals"> Bulk &amp; Block Deal Intelligence  ·  Tab 6 · Future</label><select data-prio="deals" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
           <div class="use"><label><input type="checkbox" name="use" value="other"> Other (please specify below)</label><select data-prio="other" aria-label="Priority"><option value="">Priority</option><option>P1 – High</option><option>P2 – Medium</option><option>P3 – Low</option></select></div>
         </div>
       </div>
@@ -166,93 +169,11 @@
       <label class="opts"><span><input type="checkbox" name="consent" value="yes" required> I confirm the professional-content and consent rules above apply to my requests. *</span></label>
     </section>
 
-    <!-- E -->
-    <section class="card">
-      <h2>E. Customisation and country-specific requirements</h2>
-      <p class="note">The core service is common to all RMs. Some customisation is allowed, about 15–20% of the service, so the managed service stays manageable.</p>
-      <div class="q"><label>Which country rules apply to your coverage? (select all that apply)</label>
-        <div class="opts">
-          <label><input type="checkbox" name="cty" value="India"> India</label>
-          <label><input type="checkbox" name="cty" value="United States"> United States</label>
-          <label><input type="checkbox" name="cty" value="United Kingdom / EU (GDPR)"> United Kingdom / EU (GDPR)</label>
-          <label><input type="checkbox" name="cty" value="Singapore"> Singapore</label>
-          <label><input type="checkbox" name="cty" value="Hong Kong"> Hong Kong</label>
-          <label><input type="checkbox" name="cty" value="UAE"> UAE</label>
-          <label><input type="checkbox" name="cty" value="Other"> Other</label>
-        </div></div>
-      <div class="q"><label for="e_notes">Country-specific requirements (one line per country)</label><textarea id="e_notes" name="country_notes"></textarea></div>
-      <div class="q"><label>Which optional add-ons do you want? (within the customisation allowance)</label>
-        <div class="opts">
-          <label><input type="checkbox" name="addon" value="Extra sources for my market"> Extra sources for my market</label>
-          <label><input type="checkbox" name="addon" value="Extra fields in the RM brief"> Extra fields in the RM brief</label>
-          <label><input type="checkbox" name="addon" value="Custom alert wording"> Custom alert wording</label>
-          <label><input type="checkbox" name="addon" value="Extra review step"> Extra review step</label>
-          <label><input type="checkbox" name="addon" value="Language variants of outreach"> Language variants of outreach</label>
-        </div></div>
-      <div class="q"><label for="e_other">Any other customisation (we will confirm whether it fits the allowance)</label><textarea id="e_other" name="other_custom"></textarea></div>
-    </section>
-
-    <!-- F -->
-    <section class="card">
-      <h2>F. Approvals and next steps</h2>
-      <p class="note">Nothing goes into tracking or outreach until the lists are approved.</p>
-      <div class="grid">
-        <div class="q"><label for="f_approver">Who at Kotak approves target and executive lists?</label><input type="text" id="f_approver" name="approver"></div>
-      </div>
-      <div class="q"><label>Will you review the proposed target list (500–1,000 accounts)?</label>
-        <div class="opts">
-          <label><input type="radio" name="appr_t" value="Yes"> Yes</label>
-          <label><input type="radio" name="appr_t" value="Delegate to a colleague"> Delegate to a colleague</label>
-          <label><input type="radio" name="appr_t" value="No"> No</label>
-        </div></div>
-    </section>
-
-    <!-- D -->
-    <section class="card">
-      <h2>D. Working preferences and success</h2>
-      <p class="note">Helps us set the cadence, the review route and what success looks like.</p>
-      <div class="grid">
-        <div class="q"><label for="d_contact">Preferred contact method</label>
-          <select id="d_contact" name="pref_contact"><option value="">Choose</option><option>Email</option><option>Teams / phone call</option><option>In-person meeting</option></select></div>
-        <div class="q"><label for="d_tz">Time zone</label><input type="text" id="d_tz" name="timezone" placeholder="e.g. IST (UTC+5:30)"></div>
-        <div class="q"><label for="d_backup">Backup contact (delegate) in your team</label><input type="text" id="d_backup" name="backup_contact"></div>
-        <div class="q"><label for="d_crm">Systems you use today (CRM, email, research tools)</label><input type="text" id="d_crm" name="systems"></div>
-        <div class="q"><label for="d_start">When would you like intelligence to start?</label><input type="text" id="d_start" name="start_date" placeholder="e.g. January 2027"></div>
-        <div class="q"><label for="d_vol">Expected number of opportunities you can act on per week</label><input type="text" id="d_vol" name="weekly_capacity"></div>
-      </div>
-      <div class="q"><label>Who reviews outputs before they reach you?</label>
-        <div class="opts">
-          <label><input type="radio" name="reviewer" value="EvolvWorks team checks every item"> EvolvWorks team checks every item</label>
-          <label><input type="radio" name="reviewer" value="Kotak compliance checks first"> Kotak compliance checks first</label>
-          <label><input type="radio" name="reviewer" value="I check every item myself"> I check every item myself</label>
-        </div></div>
-      <div class="q"><label>Languages for outreach drafts</label>
-        <div class="opts">
-          <label><input type="checkbox" name="lang" value="English"> English</label>
-          <label><input type="checkbox" name="lang" value="Hindi"> Hindi</label>
-          <label><input type="checkbox" name="lang" value="Other"> Other</label>
-        </div></div>
-      <div class="q"><label for="d_success">What would make this programme successful for you in 90 days?</label><textarea id="d_success" name="success_90_days"></textarea></div>
-      <div class="q"><label for="d_avoid">What should we avoid? (topics, names, styles, channels)</label><textarea id="d_avoid" name="avoid"></textarea></div>
-      <div class="q"><label>Do you want a review meeting with EvolvWorks?</label>
-        <div class="opts">
-          <label><input type="radio" name="review_meet" value="Yes – every two weeks"> Yes – every two weeks</label>
-          <label><input type="radio" name="review_meet" value="Yes – monthly"> Yes – monthly</label>
-          <label><input type="radio" name="review_meet" value="No – email updates are enough"> No – email updates are enough</label>
-        </div></div>
-    </section>
-
-    <!-- C1 -->
-    <section class="card hidden" data-section="formation">
-      <h2>C1. India Trust &amp; Fund Formation Intelligence</h2>
-      <p class="note">Newly established global funds considering India, and India-based funds that may need custody.</p>
-      <div class="q"><label>Which opportunities are you interested in?</label>
-        <div class="opts">
-          <label><input type="radio" name="f_opp" value="A. Global funds looking to invest in India"> A. Global funds registered anywhere and looking to invest in India</label>
-          <label><input type="radio" name="f_opp" value="B. India-based funds needing custody"> B. India-based funds that may require custody</label>
-          <label><input type="radio" name="f_opp" value="C. Both"> C. Both</label>
-        </div></div>
-      <div class="q"><label>Which fund categories should we track?</label>
+    <!-- TAB1 -->
+    <section class="card hidden" data-section="core">
+      <h2>Tab 1 · New Global Fund &amp; India Custody Intelligence</h2>
+      <div class="tabmeta"><div><b>Aim:</b> Find new funds and custody opportunities in global funds looking to invest in India, check them, score them and send them to the right RM.</div><div><b>Status:</b> <span class="st live">Live</span></div><div><b>Outcome:</b> Free public sources captured, verified against SEBI, MCA or a global regulator, scored, and a sourced brief with a named RM owner sent to the RM queue.</div><div><b>Measured by:</b> Verified records per week; RM acceptance rate</div></div>
+      <div class="q"><label>Fund categories to track</label>
         <div class="opts">
           <label><input type="checkbox" name="f_cat" value="Private Equity"> Private Equity</label>
           <label><input type="checkbox" name="f_cat" value="Venture Capital"> Venture Capital</label>
@@ -276,24 +197,6 @@
           <label><input type="checkbox" name="f_stage" value="Actively investing in India"> Actively investing in India</label>
           <label><input type="checkbox" name="f_stage" value="Entering new markets"> Entering new markets</label>
         </div></div>
-      <div class="q"><label>Information required for each opportunity</label>
-        <div class="opts">
-          <label><input type="checkbox" name="f_info" value="Fund / entity name" checked> Fund / entity name</label>
-          <label><input type="checkbox" name="f_info" value="Registration country and date" checked> Registration country and date</label>
-          <label><input type="checkbox" name="f_info" value="Fund category" checked> Fund category</label>
-          <label><input type="checkbox" name="f_info" value="Fund size / AUM where available"> Fund size / AUM</label>
-          <label><input type="checkbox" name="f_info" value="Investment focus"> Investment focus</label>
-          <label><input type="checkbox" name="f_info" value="Key decision-makers"> Key decision-makers</label>
-          <label><input type="checkbox" name="f_info" value="Website / LinkedIn"> Website / LinkedIn</label>
-          <label><input type="checkbox" name="f_info" value="Source links" checked> Source links</label>
-          <label><input type="checkbox" name="f_info" value="Potential custody opportunity" checked> Potential custody opportunity</label>
-        </div></div>
-      <div class="q"><label>How recent should a registration be to count as new?</label>
-        <div class="opts">
-          <label><input type="radio" name="f_recent" value="Last 30 days"> Last 30 days</label>
-          <label><input type="radio" name="f_recent" value="Last 90 days"> Last 90 days</label>
-          <label><input type="radio" name="f_recent" value="Last 6 months"> Last 6 months</label>
-        </div></div>
       <div class="q"><label>Which custody or fund-services products matter most to you?</label>
         <div class="opts">
           <label><input type="checkbox" name="f_prod" value="Fund custody"> Fund custody</label>
@@ -307,15 +210,32 @@
           <select id="f_lead" name="lead_time"><option value="">Choose</option><option>At registration</option><option>At launch</option><option>At first close or first investment</option><option>Any stage</option></select></div>
         <div class="q"><label for="f_regs">Any regulator or register you already use yourself</label><input type="text" id="f_regs" name="own_registers"></div>
       </div>
+      <div class="q"><label>Some regulators update on their own schedule, not weekly. Are you happy for us to check each source on its own schedule?</label>
+        <div class="opts">
+          <label><input type="radio" name="core_sched" value="Yes – check on each source's schedule"> Yes – check on each source's schedule</label>
+          <label><input type="radio" name="core_sched" value="No – check weekly regardless"> No – check weekly regardless</label>
+        </div></div>
+      <div class="q"><label>Where should we start for each fund?</label>
+        <div class="opts">
+          <label><input type="radio" name="core_src" value="Aggregators first, then original regulator sources"> Aggregators first, then original regulator sources</label>
+          <label><input type="radio" name="core_src" value="Original regulator sources only"> Original regulator sources only</label>
+          <label><input type="radio" name="core_src" value="Either is fine"> Either is fine</label>
+        </div></div>
       <div class="grid">
-        <div class="q"><label for="f_excl">Funds, categories or jurisdictions to exclude</label><input type="text" id="f_excl" name="f_excl"></div>
-        <div class="q"><label for="f_ex">Examples of relevant funds or opportunities</label><input type="text" id="f_ex" name="f_examples"></div>
+        <div class="q"><label for="core_rate">How many verified records per week would be useful?</label><input type="text" id="core_rate" name="core_rate"></div>
+        <div class="q"><label for="core_owner">RM owner for opportunities in my market (role or team, not a name)</label><input type="text" id="core_owner" name="core_owner"></div>
       </div>
     </section>
 
     <!-- C2 -->
     <section class="card hidden" data-section="nurture">
-      <h2>C2. Client Nurture / Relationship Intelligence</h2>
+      <h2>Tab 2 · Client Nurture &amp; Persona-Based Relationship Building</h2>
+      <div class="tabmeta"><div><b>Aim:</b> Help RMs open warm conversations with decision-makers using public, dated information. No cold outreach.</div><div><b>Status:</b> <span class="st locked">Locked until Kotak approves the approach and gifting policy in writing</span></div><div><b>Outcome:</b> A source-backed brief per person, released only when policy allows.</div><div><b>Measured by:</b> Briefs released; touchpoints logged within 14 days; policy pass rate</div></div>
+      <div class="q"><label>Has Kotak approved this approach and the gifting policy in writing?</label>
+        <div class="opts">
+          <label><input type="radio" name="nurture_policy" value="Yes"> Yes</label>
+          <label><input type="radio" name="nurture_policy" value="Not yet"> Not yet</label>
+        </div></div>
       <p class="note">Engagement opportunities with existing and prospective clients, from public information.</p>
       <div class="q"><label>Which client or prospect categories?</label>
         <div class="opts">
@@ -377,9 +297,67 @@
         </div></div>
     </section>
 
+    <!-- TAB3 -->
+    <section class="card hidden" data-section="formation">
+      <h2>Tab 3 · India Trust &amp; Fund Formation Intelligence</h2>
+      <div class="tabmeta"><div><b>Aim:</b> Spot new India funds before they are announced. Pre-announcement items are labelled 'Emerging', never 'Launched'.</div><div><b>Status:</b> <span class="st future">Future – not switched on yet</span></div><div><b>Outcome:</b> Find fund formation early from public registers and news, label it honestly, and confirm before passing it to Tab 1.</div><div><b>Measured by:</b> Flags per month; share confirmed; false-flag rate</div></div>
+      <div class="q"><label>Which opportunities are you interested in?</label>
+        <div class="opts">
+          <label><input type="radio" name="f_opp" value="A. Global funds looking to invest in India"> A. Global funds registered anywhere and looking to invest in India</label>
+          <label><input type="radio" name="f_opp" value="B. India-based funds needing custody"> B. India-based funds that may require custody</label>
+          <label><input type="radio" name="f_opp" value="C. Both"> C. Both</label>
+        </div></div>
+      <div class="q"><label>How should pre-announcement items be shown to you?</label>
+        <div class="opts">
+          <label><input type="radio" name="f_emerg" value="Show as Emerging, clearly labelled"> Show as Emerging, clearly labelled</label>
+          <label><input type="radio" name="f_emerg" value="Hold until confirmed"> Hold until confirmed</label>
+        </div></div>
+      <div class="q"><label>Where should we start?</label>
+        <div class="opts">
+          <label><input type="radio" name="f_src" value="Aggregators first"> Aggregators first</label>
+          <label><input type="radio" name="f_src" value="Original regulator sources (SEBI, MCA, global regulators)"> Original regulator sources (SEBI, MCA, global regulators)</label>
+        </div></div>
+      <div class="q"><label>Information required for each opportunity</label>
+        <div class="opts">
+          <label><input type="checkbox" name="f_info" value="Fund / entity name" checked> Fund / entity name</label>
+          <label><input type="checkbox" name="f_info" value="Registration country and date" checked> Registration country and date</label>
+          <label><input type="checkbox" name="f_info" value="Fund category" checked> Fund category</label>
+          <label><input type="checkbox" name="f_info" value="Fund size / AUM where available"> Fund size / AUM</label>
+          <label><input type="checkbox" name="f_info" value="Investment focus"> Investment focus</label>
+          <label><input type="checkbox" name="f_info" value="Key decision-makers"> Key decision-makers</label>
+          <label><input type="checkbox" name="f_info" value="Website / LinkedIn"> Website / LinkedIn</label>
+          <label><input type="checkbox" name="f_info" value="Source links" checked> Source links</label>
+          <label><input type="checkbox" name="f_info" value="Potential custody opportunity" checked> Potential custody opportunity</label>
+        </div></div>
+      <div class="q"><label>How recent should a registration be to count as new?</label>
+        <div class="opts">
+          <label><input type="radio" name="f_recent" value="Last 30 days"> Last 30 days</label>
+          <label><input type="radio" name="f_recent" value="Last 90 days"> Last 90 days</label>
+          <label><input type="radio" name="f_recent" value="Last 6 months"> Last 6 months</label>
+        </div></div>
+      <div class="grid">
+        <div class="q"><label for="f_excl">Funds, categories or jurisdictions to exclude</label><input type="text" id="f_excl" name="f_excl"></div>
+        <div class="q"><label for="f_ex">Examples of relevant funds or opportunities</label><input type="text" id="f_ex" name="f_examples"></div>
+      </div>
+    </section>
+
     <!-- C3 -->
     <section class="card hidden" data-section="broad">
-      <h2>C3. Broad Reach – Target Account Identification &amp; Outreach</h2>
+      <h2>Tab 4 · Broad Reach: 500–1,000 Funds</h2>
+      <div class="tabmeta"><div><b>Aim:</b> Build and rank a list of 500 to 1,000 established international funds with no India investment yet.</div><div><b>Status:</b> <span class="st live">Live</span></div><div><b>Outcome:</b> A ranked, refreshed list of the funds most worth covering, with a named RM and public decision-makers for each Priority fund.</div><div><b>Measured by:</b> Universe size; record completeness; refreshes on time</div></div>
+      <div class="q"><label for="b4_describe">Describe the 500–1,000 funds you want covered (names, criteria, or both)</label><textarea id="b4_describe" name="b4_describe"></textarea></div>
+      <div class="grid">
+        <div class="q"><label>Do you have a list to share?</label>
+          <div class="opts">
+            <label><input type="radio" name="b4_list" value="Yes – I will share it"> Yes – I will share it</label>
+            <label><input type="radio" name="b4_list" value="No – EvolvWorks to propose one"> No – EvolvWorks to propose one</label>
+          </div></div>
+        <div class="q"><label>Do you want LinkedIn profile links for decision-makers on priority funds?</label>
+          <div class="opts">
+            <label><input type="radio" name="b4_li" value="Yes"> Yes</label>
+            <label><input type="radio" name="b4_li" value="No"> No</label>
+          </div></div>
+      </div>
       <p class="note">An agreed universe of about 500–1,000 accounts. Lists are not used for outreach until you approve them.</p>
       <div class="grid">
         <div class="q"><label for="b3_ind">Industries or sectors to prioritise</label><input type="text" id="b3_ind" name="b3_ind"></div>
@@ -456,7 +434,13 @@
 
     <!-- C4 -->
     <section class="card hidden" data-section="senior">
-      <h2>C4. Senior Movement Intelligence</h2>
+      <h2>Tab 5 · Senior Movement Intelligence</h2>
+      <div class="tabmeta"><div><b>Aim:</b> Tell RMs quickly when a senior person joins, leaves or moves at a fund that needs coverage.</div><div><b>Status:</b> <span class="st live">Live</span></div><div><b>Outcome:</b> Catch verified senior moves early, check the coverage need, and alert the right RM inside the window.</div><div><b>Measured by:</b> Alerts per week; share verified; time from announcement to alert; alert-to-action rate</div></div>
+      <div class="q"><label>EvolvWorks prepares the proposed executive list. Will you review and approve it before tracking starts?</label>
+        <div class="opts">
+          <label><input type="radio" name="s_approve" value="Yes – I will review it"> Yes – I will review it</label>
+          <label><input type="radio" name="s_approve" value="Delegate to a colleague"> Delegate to a colleague</label>
+        </div></div>
       <p class="note">An agreed list of about 2,000 senior executives. Tracking starts only after you approve the list.</p>
       <div class="grid">
         <div class="q"><label for="s_ind">Industries or sectors</label><input type="text" id="s_ind" name="s_ind"></div>
@@ -507,7 +491,15 @@
 
     <!-- C5 -->
     <section class="card hidden" data-section="deals">
-      <h2>C5. Bulk &amp; Block Deal Intelligence</h2>
+      <h2>Tab 6 · Bulk &amp; Block Deal Intelligence</h2>
+      <div class="tabmeta"><div><b>Aim:</b> Use disclosed bulk and block deals on NSE and BSE to suggest follow-up for the RM. Only disclosed data; no guessing.</div><div><b>Status:</b> <span class="st future">Future – not switched on yet</span></div><div><b>Outcome:</b> A few accurate, sourced RM signals, with a sample checked each month.</div><div><b>Measured by:</b> Signals per week; matches confirmed; signal-to-action rate</div></div>
+      <div class="q"><label>Which type of deals are relevant to you?</label>
+        <div class="opts">
+          <label><input type="radio" name="d_q1" value="Large private equity deals"> Large private equity deals</label>
+          <label><input type="radio" name="d_q1" value="Large public-market equity deals"> Large public-market equity deals</label>
+          <label><input type="radio" name="d_q1" value="Both"> Both</label>
+          <label><input type="radio" name="d_q1" value="Neither – not for me"> Neither – not for me</label>
+        </div></div>
       <p class="note">Transactions that match your business, not every deal. Define relevance with the examples below.</p>
       <div class="q"><label>Transaction categories</label>
         <div class="opts">
@@ -547,7 +539,7 @@
           </div></div>
       </div>
       <div class="q"><label for="d_sec">Specific sectors or companies to monitor</label><input type="text" id="d_sec" name="d_sec"></div>
-      <div class="q"><label for="d_ex">Up to five relevant transactions from the last three months (examples)</label><textarea id="d_ex" name="d_examples"></textarea></div>
+      <div class="q"><label for="d_ex">Please share the latest 5 deals done by your team or Kotak (examples)</label><textarea id="d_ex" name="d_examples"></textarea></div>
       <div class="q"><label>What each deal report should include</label>
         <div class="opts">
           <label><input type="checkbox" name="d_info" value="Company / entity" checked> Company / entity</label>
@@ -569,6 +561,82 @@
       </div>
       <div class="q"><label for="d_freq">How often should I receive deal alerts?</label>
         <select id="d_freq" name="d_freq"><option value="">Choose</option><option>Immediate alerts</option><option>Daily</option><option>Weekly</option><option>Event-based only</option></select></div>
+    </section>
+
+    <!-- D -->
+    <section class="card">
+      <h2>D. Working preferences and success</h2>
+      <p class="note">Helps us set the cadence, the review route and what success looks like.</p>
+      <div class="grid">
+        <div class="q"><label for="d_contact">Preferred contact method</label>
+          <select id="d_contact" name="pref_contact"><option value="">Choose</option><option>Email</option><option>Teams / phone call</option><option>In-person meeting</option></select></div>
+        <div class="q"><label for="d_tz">Time zone</label><input type="text" id="d_tz" name="timezone" placeholder="e.g. IST (UTC+5:30)"></div>
+        <div class="q"><label for="d_backup">Backup contact (delegate) in your team</label><input type="text" id="d_backup" name="backup_contact"></div>
+        <div class="q"><label for="d_crm">Systems you use today (CRM, email, research tools)</label><input type="text" id="d_crm" name="systems"></div>
+        <div class="q"><label for="d_start">When would you like intelligence to start?</label><input type="text" id="d_start" name="start_date" placeholder="e.g. January 2027"></div>
+        <div class="q"><label for="d_vol">Expected number of opportunities you can act on per week</label><input type="text" id="d_vol" name="weekly_capacity"></div>
+      </div>
+      <div class="q"><label>Who reviews outputs before they reach you?</label>
+        <div class="opts">
+          <label><input type="radio" name="reviewer" value="EvolvWorks team checks every item"> EvolvWorks team checks every item</label>
+          <label><input type="radio" name="reviewer" value="Kotak compliance checks first"> Kotak compliance checks first</label>
+          <label><input type="radio" name="reviewer" value="I check every item myself"> I check every item myself</label>
+        </div></div>
+      <div class="q"><label>Languages for outreach drafts</label>
+        <div class="opts">
+          <label><input type="checkbox" name="lang" value="English"> English</label>
+          <label><input type="checkbox" name="lang" value="Hindi"> Hindi</label>
+          <label><input type="checkbox" name="lang" value="Other"> Other</label>
+        </div></div>
+      <div class="q"><label for="d_success">What would make this programme successful for you in 90 days?</label><textarea id="d_success" name="success_90_days"></textarea></div>
+      <div class="q"><label for="d_avoid">What should we avoid? (topics, names, styles, channels)</label><textarea id="d_avoid" name="avoid"></textarea></div>
+      <div class="q"><label>Do you want a review meeting with EvolvWorks?</label>
+        <div class="opts">
+          <label><input type="radio" name="review_meet" value="Yes – every two weeks"> Yes – every two weeks</label>
+          <label><input type="radio" name="review_meet" value="Yes – monthly"> Yes – monthly</label>
+          <label><input type="radio" name="review_meet" value="No – email updates are enough"> No – email updates are enough</label>
+        </div></div>
+    </section>
+
+    <!-- E -->
+    <section class="card">
+      <h2>E. Customisation and country-specific requirements</h2>
+      <p class="note">The core service is common to all RMs. Some customisation is allowed, about 15–20% of the service, so the managed service stays manageable.</p>
+      <div class="q"><label>Which country rules apply to your coverage? (select all that apply)</label>
+        <div class="opts">
+          <label><input type="checkbox" name="cty" value="India"> India</label>
+          <label><input type="checkbox" name="cty" value="United States"> United States</label>
+          <label><input type="checkbox" name="cty" value="United Kingdom / EU (GDPR)"> United Kingdom / EU (GDPR)</label>
+          <label><input type="checkbox" name="cty" value="Singapore"> Singapore</label>
+          <label><input type="checkbox" name="cty" value="Hong Kong"> Hong Kong</label>
+          <label><input type="checkbox" name="cty" value="UAE"> UAE</label>
+          <label><input type="checkbox" name="cty" value="Other"> Other</label>
+        </div></div>
+      <div class="q"><label for="e_notes">Country-specific requirements (one line per country)</label><textarea id="e_notes" name="country_notes"></textarea></div>
+      <div class="q"><label>Which optional add-ons do you want? (within the customisation allowance)</label>
+        <div class="opts">
+          <label><input type="checkbox" name="addon" value="Extra sources for my market"> Extra sources for my market</label>
+          <label><input type="checkbox" name="addon" value="Extra fields in the RM brief"> Extra fields in the RM brief</label>
+          <label><input type="checkbox" name="addon" value="Custom alert wording"> Custom alert wording</label>
+          <label><input type="checkbox" name="addon" value="Extra review step"> Extra review step</label>
+          <label><input type="checkbox" name="addon" value="Language variants of outreach"> Language variants of outreach</label>
+        </div></div>
+      <div class="q"><label for="e_other">Any other customisation (we will confirm whether it fits the allowance)</label><textarea id="e_other" name="other_custom"></textarea></div>
+    </section>
+
+    <!-- F -->
+    <section class="card">
+      <h2>F. Approvals and next steps</h2>
+      <p class="note">Nothing goes into tracking or outreach until the lists are approved.</p>
+      <div class="grid">
+        <div class="q"><label for="f_approver">Who at Kotak approves target and executive lists?</label><input type="text" id="f_approver" name="approver"></div>
+      </div>
+      <div class="q"><label>Will you review the proposed target list (500–1,000 accounts)?</label>
+        <div class="opts">
+          <label><input type="radio" name="appr_t" value="Yes"> Yes</label>
+          <label><input type="radio" name="appr_t" value="Delegate to a colleague"> Delegate to a colleague</label>
+          <label><input type="radio" name="appr_t" value="No"> No</label>
+        </div></div>
     </section>
 
     <div class="actions no-print">
@@ -688,6 +756,12 @@
       role: { level: val('role_level'), manager: val('manager'), years: val('years') },
       fit: { good_fit: val('good_fit'), never_send: val('never_send'), alert_threshold: val('alert_threshold'), output_format: val('output_format'), max_per_week: val('max_per_week'), action_window: val('action_window'), scoring_reasons: radio('score_reasons') },
       custody_products: checked('f_prod'), lead_time: val('lead_time'), own_registers: val('own_registers'), protected_relationships: val('protected'), relationship_owner: radio('n_owner'), detail_level: radio('n_depth'), outreach_tone: val('tone'), outreach_signature: val('signature'),
+      tabs: { tab1: { schedule: radio('core_sched'), sources: radio('core_src'), records_per_week: val('core_rate'), rm_owner_role: val('core_owner') },
+        tab2: { approved_in_writing: radio('nurture_policy') },
+        tab3: { pre_announcement_display: radio('f_emerg'), sources: radio('f_src') },
+        tab4: { describe_funds: val('b4_describe'), list_provided: radio('b4_list'), linkedin_links: radio('b4_li') },
+        tab5: { approve_executive_list: radio('s_approve') },
+        tab6: { relevant_deal_type: radio('d_q1') } },
       submitted_at: new Date().toISOString()
     };
   }
