@@ -33,6 +33,7 @@
   .use label { font-weight:bold; margin:0; flex:1; min-width:220px; }
   .use select { width:auto; min-width:140px; }
   .hidden { display:none; }
+  .other-txt { margin-top:6px; }
   .q { margin:0 0 14px; }
   .btn { display:inline-block; padding:11px 20px; border-radius:10px; border:0; background:var(--grad); color:#fff; font-weight:bold; font-size:15px; cursor:pointer; }
   .btn.secondary { background:none; color:var(--brand); border:1px solid var(--brand); }
@@ -541,6 +542,52 @@
   var form = document.getElementById('intake');
   var sectionOf = { formation: 'formation', nurture: 'nurture', broad: 'broad', senior: 'senior', deals: 'deals' };
 
+  // "Other" everywhere: every option list gets an Other choice with a text box for the RM's own comment.
+  var uid = 0;
+  function addOtherToGroups() {
+    var groups = {};
+    form.querySelectorAll('.opts').forEach(function (box) {
+      var inputs = box.querySelectorAll('input[type=checkbox], input[type=radio]');
+      if (!inputs.length || box.querySelector('[data-other-choice]')) return;
+      var name = inputs[0].name, type = inputs[0].type;
+      var id = 'o' + (++uid);
+      var lab = document.createElement('label');
+      lab.innerHTML = '<input type="' + type + '" name="' + name + '" value="Other" data-other-choice="' + name + '"> Other (please specify)';
+      box.appendChild(lab);
+      var txt = document.createElement('input');
+      txt.type = 'text'; txt.placeholder = 'Your own comment'; txt.className = 'other-txt hidden';
+      txt.setAttribute('data-other-text', name); txt.id = id;
+      box.parentNode.insertBefore(txt, box.nextSibling);
+    });
+    form.querySelectorAll('select').forEach(function (sel) {
+      if (sel.querySelector('option[value="__other"]') || sel.id === 'x') return;
+      var hasOpts = Array.prototype.some.call(sel.options, function (o) { return o.value; });
+      if (!hasOpts) return;
+      var o = document.createElement('option'); o.value = '__other'; o.textContent = 'Other (please specify)';
+      sel.appendChild(o);
+      var txt = document.createElement('input');
+      txt.type = 'text'; txt.placeholder = 'Your own comment'; txt.className = 'other-txt hidden';
+      txt.setAttribute('data-other-text', sel.name || sel.id);
+      sel.parentNode.insertBefore(txt, sel.nextSibling);
+    });
+  }
+  addOtherToGroups();
+  function syncOther() {
+    form.querySelectorAll('[data-other-text]').forEach(function (t) {
+      var key = t.getAttribute('data-other-text');
+      var src = form.querySelector('[data-other-choice="' + key + '"]');
+      var on = false;
+      if (src) on = src.checked;
+      else {
+        var sel = form.querySelector('select[name="' + key + '"]') || form.querySelector('select#' + key);
+        on = !!sel && sel.value === '__other';
+      }
+      t.classList.toggle('hidden', !on);
+    });
+  }
+  form.addEventListener('change', syncOther);
+  syncOther();
+
   // Show a section only when its service is ticked.
   function syncSections() {
     var ticked = {};
@@ -583,6 +630,7 @@
       sources: checked('src'), pre_announcements: radio('preann'), rare_update_handling: radio('upd'),
       gifts_policy: radio('gifts'), client_update_frequency: val('n_freq'), client_list_ref: val('n_file_ref'),
       public_activity_permission: radio('b3_act'), senior_names_to_add: val('s_add'), senior_exclusions: val('s_excl_p'), private_market_deals: radio('d_priv'), deal_exclusions: val('d_excl'), regional_rm: val('regional_rm'), client_count: val('client_count'), desk: val('desk'),
+      other_comments: (function () { var o = {}; form.querySelectorAll('[data-other-text]').forEach(function (t) { if (t.value.trim() && !t.classList.contains('hidden')) o[t.getAttribute('data-other-text')] = t.value.trim(); }); return o; })(),
       submitted_at: new Date().toISOString()
     };
   }
