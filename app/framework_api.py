@@ -93,17 +93,18 @@ def add_source(request: Request, p: dict = Body(...)):
     return {"record": row, "created": created}
 
 
+FUND_FIELDS = ("name", "jurisdiction", "pipeline", "strategy", "manager", "aum", "india_exposure",
+               "priority", "tab", "source_url", "verification_status", "registration_number",
+               "linkedin_url", "screenshot_ref", "linkedin_message", "email_draft", "rm_owner")
+
+
 @router.post("/api/framework/funds")
 def add_fund(request: Request, p: dict = Body(...)):
     c = _ctx(request)
     c.need("write")
-    _problems(F.check_fund_profile(p))
     _gate(c.tid, 1, "collect")
-    if not (p.get("name") or "").strip():
-        raise HTTPException(400, "name is required")
-    row, created = db.put(c.tid, "fw_fund", {k: p.get(k, "") for k in
-                          ("name", "jurisdiction", "strategy", "manager", "aum", "india_exposure",
-                           "priority", "source_url", "tab", "rm_owner")},
+    _problems(F.check_fund_record(p) + F.check_priority_snapshot(p))
+    row, created = db.put(c.tid, "fw_fund", {k: p.get(k, "") for k in FUND_FIELDS},
                           dedup_key=(p.get("name") or "").strip().lower() + "|" + (p.get("jurisdiction") or ""))
     return {"record": row, "created": created}
 
@@ -113,11 +114,13 @@ def add_executive(request: Request, p: dict = Body(...)):
     c = _ctx(request)
     c.need("write")
     _gate(c.tid, 5, "track")
-    if not (p.get("name") or "").strip() or not (p.get("source_url") or "").strip():
-        raise HTTPException(400, "name and source_url are required")
+    _problems(F.check_executive_movement(p))
     row, created = db.put(c.tid, "fw_exec", {k: p.get(k, "") for k in
-                          ("name", "designation", "fund", "source_url", "movement", "effective_date", "rm_owner")},
-                          dedup_key=(p["name"].strip().lower() + "|" + (p.get("fund") or "")))
+                          ("name", "designation", "fund", "movement_type", "previous_designation",
+                           "new_designation", "announcement_date", "effective_date", "source_url",
+                           "verification_status", "screenshot_ref", "rm_owner")},
+                          dedup_key=(p["name"].strip().lower() + "|" + (p.get("fund") or "") + "|"
+                                     + (p.get("movement_type") or "") + "|" + (p.get("new_designation") or "")))
     return {"record": row, "created": created}
 
 
@@ -129,7 +132,7 @@ def add_deal(request: Request, p: dict = Body(...)):
     _problems(F.check_exchange_disclosure(p))
     row, created = db.put(c.tid, "fw_deal", {k: p.get(k, "") for k in
                           ("security", "exchange", "deal_type", "buyer", "seller", "quantity", "price",
-                           "transaction_date", "disclosure_url", "rm_owner")},
+                           "transaction_date", "disclosure_url", "screenshot_ref", "rm_owner")},
                           dedup_key=p["disclosure_url"].strip())
     return {"record": row, "created": created}
 

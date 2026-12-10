@@ -21,6 +21,10 @@ PRIORITY_VALUES = ("Priority 1", "Priority 2", "Priority 3")  # Tab 4 #6
 SOURCE_TYPES = ("regulator", "aggregator", "exchange", "company", "news", "reference")
 ACCESS_METHODS = ("public_web", "official_api", "download", "manual")  # no scraping of LinkedIn
 EXCHANGE_DOMAINS = ("nseindia.com", "bseindia.com")  # Tab 6 #8: official disclosures only
+FUND_PIPELINES = ("global_fund", "india_custody")     # Tab 1: separate Indian custody pipeline
+VERIFICATION_VALUES = ("unverified", "verified")       # Tab 1 #5, Tab 5 #7
+MOVEMENT_TYPES = ("appointment", "departure", "internal_move", "external_move")  # Tab 5 #3-#6
+DEAL_TYPES = ("bulk", "block")                         # Tab 6 #2-#3
 
 
 @dataclass(frozen=True)
@@ -103,6 +107,12 @@ def check_exchange_disclosure(signal):
         problems.append("transaction_date is required")
     if not signal.get("buyer") and not signal.get("seller"):
         problems.append("buyer or seller must be disclosed")
+    if signal.get("deal_type") not in DEAL_TYPES:
+        problems.append("deal_type must be bulk or block")
+    if not (signal.get("rm_owner") or "").strip():
+        problems.append("rm_owner is required (Tab 6 #9 RM matching)")
+    if not (signal.get("screenshot_ref") or "").strip():
+        problems.append("screenshot_ref is required (Tab 6 evidence: exchange screenshot)")
     return problems
 
 
@@ -113,6 +123,61 @@ def check_fund_profile(profile):
         problems.append("india_exposure must be Yes, No or Unknown")
     if profile.get("priority") and profile.get("priority") not in PRIORITY_VALUES:
         problems.append("priority must be Priority 1, 2 or 3")
+    return problems
+
+
+def check_fund_record(fund):
+    """Tab 1 and Tab 4 records: pipeline, named RM owner, and verification before a registration is trusted."""
+    problems = check_fund_profile(fund)
+    if not (fund.get("name") or "").strip():
+        problems.append("name is required")
+    if fund.get("pipeline") not in FUND_PIPELINES:
+        problems.append("pipeline must be global_fund or india_custody")
+    if not (fund.get("rm_owner") or "").strip():
+        problems.append("rm_owner is required: every opportunity needs a named RM owner (Tab 1 #7)")
+    if fund.get("verification_status", "unverified") not in VERIFICATION_VALUES:
+        problems.append("verification_status must be unverified or verified")
+    if fund.get("verification_status") == "verified":
+        if not (fund.get("registration_number") or "").strip():
+            problems.append("registration_number is required before a fund is verified (Tab 1 #5)")
+        if not (fund.get("source_url") or "").strip():
+            problems.append("source_url is required before a fund is verified (Tab 1 #5)")
+    return problems
+
+
+def check_priority_snapshot(fund):
+    """Tab 4 #10: every Priority fund needs a LinkedIn snapshot, personalised message and email draft."""
+    if not fund.get("priority") or str(fund.get("tab")) != "4":
+        return []
+    problems = []
+    if "linkedin.com" not in (fund.get("linkedin_url") or "").lower():
+        problems.append("linkedin_url must be a LinkedIn profile URL for Priority funds")
+    for field, label in (("screenshot_ref", "profile screenshot"), ("linkedin_message", "personalised LinkedIn message"),
+                         ("email_draft", "email draft")):
+        if not (fund.get(field) or "").strip():
+            problems.append(f"{label} is required for Priority funds (Tab 4 #10)")
+    return problems
+
+
+def check_executive_movement(move):
+    """Tab 5: only verified movements become alerts, each with dates, designations, source and RM owner."""
+    problems = []
+    if move.get("movement_type") not in MOVEMENT_TYPES:
+        problems.append("movement_type must be appointment, departure, internal_move or external_move")
+    if move.get("verification_status") != "verified":
+        problems.append("only verified movements can become RM alerts (Tab 5 #7)")
+    if not (move.get("name") or "").strip():
+        problems.append("name is required")
+    if not (move.get("source_url") or "").strip():
+        problems.append("source_url is required (Tab 5 #9)")
+    if not (move.get("previous_designation") or move.get("new_designation") or "").strip():
+        problems.append("previous_designation or new_designation is required")
+    if not (move.get("announcement_date") or move.get("effective_date")):
+        problems.append("announcement_date or effective_date is required")
+    if not (move.get("rm_owner") or "").strip():
+        problems.append("rm_owner is required to route the alert (Tab 5 #9)")
+    if not (move.get("screenshot_ref") or "").strip():
+        problems.append("screenshot_ref is required (Tab 5 evidence)")
     return problems
 
 

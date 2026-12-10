@@ -64,12 +64,49 @@ def test_linkedin_is_manual_only():
 
 def test_exchange_disclosure_required_for_deal_signals():
     ok = {"disclosure_url": "https://www.nseindia.com/companies-listing/corporate-filings-bulk-deals",
-          "transaction_date": "2026-12-01", "buyer": "Fund A"}
+          "transaction_date": "2026-12-01", "buyer": "Fund A", "deal_type": "bulk",
+          "rm_owner": "RM One", "screenshot_ref": "ss-6-001"}
     assert F.check_exchange_disclosure(ok) == []
     assert F.check_exchange_disclosure(dict(ok, disclosure_url="https://news.example.com/x"))
     assert F.check_exchange_disclosure(dict(ok, disclosure_url="https://nseindia.com.evil.example/x"))
     assert F.check_exchange_disclosure(dict(ok, transaction_date=""))
-    assert F.check_exchange_disclosure({"disclosure_url": ok["disclosure_url"], "transaction_date": "2026-12-01"})
+    assert F.check_exchange_disclosure(dict(ok, deal_type="other"))
+    assert F.check_exchange_disclosure(dict(ok, rm_owner=""))
+    assert F.check_exchange_disclosure(dict(ok, screenshot_ref=""))
+    assert F.check_exchange_disclosure({"disclosure_url": ok["disclosure_url"], "transaction_date": "2026-12-01",
+                                        "deal_type": "bulk", "rm_owner": "RM", "screenshot_ref": "s"})
+
+
+def test_fund_record_needs_pipeline_owner_and_verification():
+    ok = {"name": "Fund X", "pipeline": "india_custody", "rm_owner": "RM One", "india_exposure": "Yes"}
+    assert F.check_fund_record(ok) == []
+    assert F.check_fund_record(dict(ok, pipeline="unknown"))
+    assert F.check_fund_record(dict(ok, rm_owner=""))
+    assert F.check_fund_record(dict(ok, verification_status="verified"))  # no registration or source
+    assert F.check_fund_record(dict(ok, verification_status="verified", registration_number="R1",
+                                    source_url="https://www.sebi.gov.in/x")) == []
+
+
+def test_priority_funds_need_linkedin_snapshot_only_on_tab_4():
+    p = {"priority": "Priority 2", "tab": "4"}
+    assert F.check_priority_snapshot(p)
+    full = dict(p, linkedin_url="https://www.linkedin.com/in/x", screenshot_ref="s", linkedin_message="m",
+                email_draft="e")
+    assert F.check_priority_snapshot(full) == []
+    assert F.check_priority_snapshot({"priority": "Priority 2", "tab": "1"}) == []
+    assert F.check_priority_snapshot({"tab": "4"}) == []
+
+
+def test_movement_alerts_must_be_verified_and_sourced():
+    ok = {"name": "Jane", "movement_type": "departure", "previous_designation": "CIO",
+          "announcement_date": "2026-12-02", "verification_status": "verified",
+          "source_url": "https://example.com/n", "screenshot_ref": "s", "rm_owner": "RM One"}
+    assert F.check_executive_movement(ok) == []
+    assert F.check_executive_movement(dict(ok, movement_type="promotion"))
+    assert F.check_executive_movement(dict(ok, verification_status="unverified"))
+    assert F.check_executive_movement(dict(ok, source_url=""))
+    assert F.check_executive_movement(dict(ok, screenshot_ref=""))
+    assert F.check_executive_movement(dict(ok, rm_owner=""))
 
 
 def test_india_exposure_unknown_is_not_no():

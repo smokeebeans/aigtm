@@ -30,8 +30,14 @@ C = client()
 
 GOOD_SOURCE = {"name": "SEBI", "url": "https://www.sebi.gov.in/", "jurisdiction": "India",
                "source_type": "regulator", "access_method": "public_web", "free_or_paid": "free"}
-GOOD_DEAL = {"security": "ABC Ltd", "exchange": "NSE", "buyer": "Fund A", "transaction_date": "2026-12-01",
-             "disclosure_url": "https://www.nseindia.com/disclosure/1"}
+GOOD_DEAL = {"security": "ABC Ltd", "exchange": "NSE", "deal_type": "bulk", "buyer": "Fund A",
+             "transaction_date": "2026-12-01", "disclosure_url": "https://www.nseindia.com/disclosure/1",
+             "screenshot_ref": "ss-6-001", "rm_owner": "RM One"}
+GOOD_FUND = {"name": "Fund X", "jurisdiction": "UK", "pipeline": "global_fund", "rm_owner": "RM One",
+             "india_exposure": "Unknown"}
+GOOD_MOVE = {"name": "Jane Doe", "designation": "CIO", "fund": "Fund X", "movement_type": "appointment",
+             "new_designation": "CIO", "announcement_date": "2026-12-02", "verification_status": "verified",
+             "source_url": "https://example.com/news", "screenshot_ref": "ss-5-001", "rm_owner": "RM One"}
 
 
 def approve(gate):
@@ -70,19 +76,42 @@ def test_source_rules_enforced_on_write():
 
 
 def test_fund_india_exposure_must_be_explicit():
-    r = C.post("/api/framework/funds", json={"name": "Fund X", "jurisdiction": "UK", "india_exposure": "Maybe"},
-               headers=H)
+    r = C.post("/api/framework/funds", json=dict(GOOD_FUND, india_exposure="Maybe"), headers=H)
     assert r.status_code == 400
-    r = C.post("/api/framework/funds", json={"name": "Fund X", "jurisdiction": "UK", "india_exposure": "Unknown"},
-               headers=H)
+    r = C.post("/api/framework/funds", json=GOOD_FUND, headers=H)
     assert r.status_code == 200
 
 
+def test_fund_needs_pipeline_and_rm_owner():
+    assert C.post("/api/framework/funds", json=dict(GOOD_FUND, pipeline="other"), headers=H).status_code == 400
+    assert C.post("/api/framework/funds", json=dict(GOOD_FUND, rm_owner=""), headers=H).status_code == 400
+
+
+def test_verified_fund_needs_registration_and_source():
+    body = dict(GOOD_FUND, name="Fund V", verification_status="verified")
+    assert C.post("/api/framework/funds", json=body, headers=H).status_code == 400
+    body2 = dict(body, registration_number="LU-123", source_url="https://edesk.apps.cssf.lu/x")
+    assert C.post("/api/framework/funds", json=body2, headers=H).status_code == 200
+
+
+def test_priority_fund_needs_linkedin_snapshot():
+    base = dict(GOOD_FUND, name="Fund P", tab="4", priority="Priority 1")
+    assert C.post("/api/framework/funds", json=base, headers=H).status_code == 400
+    full = dict(base, linkedin_url="https://www.linkedin.com/in/someone", screenshot_ref="ss-4-001",
+                linkedin_message="Hello", email_draft="Dear")
+    assert C.post("/api/framework/funds", json=full, headers=H).status_code == 200
+
+
 def test_executives_need_list_approval():
-    body = {"name": "Jane Doe", "designation": "CIO", "fund": "Fund X", "source_url": "https://example.com/n"}
-    assert C.post("/api/framework/executives", json=body, headers=H).status_code == 403
+    assert C.post("/api/framework/executives", json=GOOD_MOVE, headers=H).status_code == 403
     assert approve("kotak_exec_list").status_code == 200
-    assert C.post("/api/framework/executives", json=body, headers=H).status_code == 200
+    assert C.post("/api/framework/executives", json=GOOD_MOVE, headers=H).status_code == 200
+
+
+def test_unverified_movement_is_not_an_alert():
+    r = C.post("/api/framework/executives", json=dict(GOOD_MOVE, name="Joe Bloggs", verification_status="unverified"),
+               headers=H)
+    assert r.status_code == 400
 
 
 def test_deals_need_activation_and_exchange_disclosure():
