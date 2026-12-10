@@ -146,7 +146,7 @@ function summarize(r) {
 // Sidebar follows the two flows: 02 Fund & custody signals and 03 Personalized relationship activation.
 // Other pages stay reachable by direct link; they are only hidden from the menu.
 const NAV = [
-  ["Overview", [["dashboard", "Dashboard", "◎"]]],
+  ["Overview", [["dashboard", "Dashboard", "◎"], ["framework", "Kotak framework", "◈"]]],
   ["Fund formation", [["formation", "New fund formations", "◆"]]],
   ["02 · Fund & custody signals", [["signals", "Spot fund signals", 1], ["opportunities", "Verify opportunities", 2],
     ["accounts", "Enrich fund profiles", 3], ["approvals", "Route to RMs", 4]]],
@@ -1228,6 +1228,81 @@ PAGES.tracker = async () => {
         <td class="small"><details><summary>${(i.history || []).length} events</summary>${(i.history || []).map((h) => `<div>${new Date(h.at * 1000).toLocaleString()} · <b>${esc(h.event)}</b> · ${esc(h.by)}${h.note ? " · " + esc(h.note) : ""}</div>`).join("")}</details></td></tr>`).join("")}</table>` : '<p class="muted">Nothing here yet.</p>'}</div>`;
 };
 AFTER.tracker = () => { const v = document.getElementById("ft_v"); if (v) v.onchange = (e) => { S.filters.tracker.view = e.target.value; render(); }; document.getElementById("ft_s").onchange = (e) => { S.filters.tracker.st = e.target.value; render(); }; };
+
+// ---------- AIGTM Kotak framework: six modules, approval gates and recorded work
+const FW_GATES = {
+  kotak_written_policy: "Written Kotak policy (Tab 2)", kotak_paid_source: "Paid source approval (Tab 3)",
+  kotak_target_list: "Target list approval (Tab 4)", kotak_exec_list: "Executive list approval (Tab 5)",
+  kotak_activation: "Activation (Tabs 3 and 6)",
+};
+const FW_STATE = { live: ["ok", "Live"], locked: ["warn", "Locked"], future: ["", "Future"] };
+const fwTable = (cols, rows, empty) => rows.length
+  ? `<table><tr>${cols.map((c) => `<th>${c}</th>`).join("")}</tr>${rows.join("")}</table>`
+  : `<p class="muted">${empty}</p>`;
+
+PAGES.framework = async () => {
+  const [mods, funds, execs, deals, emerg, appr] = await Promise.all([
+    api("/api/framework/modules"),
+    api("/api/framework/records/fw_fund?limit=200"),
+    api("/api/framework/records/fw_exec?limit=200"),
+    api("/api/framework/records/fw_deal?limit=200"),
+    api("/api/framework/records/fw_emerging?limit=200"),
+    api("/api/framework/records/fw_approval?limit=200"),
+  ]);
+  const cards = mods.modules.map((m) => {
+    const [cls, label] = FW_STATE[m.state] || ["", m.state];
+    const gateOk = !m.gate || m.gate_recorded;
+    return `<div class="card"><div class="row"><span class="faint">Tab ${m.number}</span><span class="grow"></span>${P(cls, label)}</div>
+      <h3 style="margin:6px 0">${esc(m.name)}</h3>
+      <div class="small">${m.gate ? `Gate: ${esc(FW_GATES[m.gate] || m.gate)} ${gateOk ? P("ok", "recorded") : P("warn", "not recorded")}` : "No approval gate"}</div>
+      <div class="small faint" style="margin-top:6px">${m.view_allowed ? "Open for work" : esc(m.note)}</div></div>`;
+  }).join("");
+  const approvals = fwTable(["Gate", "Evidence", "Note", "Recorded by"], appr.items.map((a) =>
+    `<tr><td>${esc(FW_GATES[a.gate] || a.gate)}</td><td>${esc(a.evidence)}</td><td class="small">${esc(a.note || "")}</td><td class="small">${esc(a.recorded_by || "")}</td></tr>`),
+    "No Kotak approvals recorded yet.");
+  const fundRows = funds.items.slice(0, 15).map((f) => `<tr><td><b>${esc(f.name)}</b><div class="small faint">${esc(f.jurisdiction || "")}</div></td>
+    <td class="small">${esc(f.pipeline || "—")}</td><td class="small">${esc(f.priority || "—")}</td><td class="small">${esc(f.india_exposure || "Unknown")}</td>
+    <td>${f.verification_status === "verified" ? P("ok", "Verified") : P("", "Unverified")}</td><td class="small">${esc(f.rm_owner || "—")}</td></tr>`);
+  const execRows = execs.items.slice(0, 15).map((e) => `<tr><td><b>${esc(e.name)}</b><div class="small faint">${esc(e.fund || "")}</div></td>
+    <td class="small">${esc(e.movement_type || "")}</td><td class="small">${esc(e.previous_designation || "—")} → ${esc(e.new_designation || "—")}</td>
+    <td class="small">${esc(e.announcement_date || e.effective_date || "")}</td><td class="small">${esc(e.rm_owner || "—")}</td></tr>`);
+  const dealRows = deals.items.slice(0, 15).map((d) => `<tr><td><b>${esc(d.security)}</b><div class="small faint">${esc(d.exchange || "")} · ${esc(d.deal_type || "")}</div></td>
+    <td class="small">${esc(d.buyer || "—")} / ${esc(d.seller || "—")}</td><td class="small">${esc(d.transaction_date || "")}</td>
+    <td class="small">${esc(d.rm_owner || "—")}</td><td class="small"><a href="${esc(d.disclosure_url)}" target="_blank" rel="noopener">Disclosure</a></td></tr>`);
+  const emergRows = emerg.items.slice(0, 15).map((e) => `<tr><td><b>${esc(e.name)}</b></td><td>${e.status === "Launched" ? P("ok", "Launched") : P("warn", "Emerging")}</td>
+    <td class="small">${esc(e.jurisdiction || "")}</td><td class="small">${esc(e.rm_owner || "—")}</td></tr>`);
+  const form = can("approve") ? `<div class="card" style="margin-bottom:12px"><h2>Record a Kotak approval</h2>
+    <p class="small muted">Record only after Kotak has approved in writing. Enter the written reference (email or letter ID).</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <select id="fw_gate" style="width:auto">${Object.entries(FW_GATES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
+      <input id="fw_ev" placeholder="Written approval reference" style="width:260px">
+      <input id="fw_note" placeholder="Note (optional)" style="width:200px">
+      <button class="btn primary" id="fw_add">Record approval</button></div></div>` : "";
+  return head("Kotak framework", "The six intelligence modules, their approval gates and the work recorded so far.", "") +
+    `<div class="grid g3" style="margin-bottom:12px">${cards}</div>` + form +
+    `<div class="grid g4" style="margin-bottom:12px">
+      <div class="card kpi"><div class="l">Funds</div><div class="v">${funds.items.length}</div><div class="small faint">${funds.items.filter((f) => f.verification_status === "verified").length} verified</div></div>
+      <div class="card kpi"><div class="l">Movement alerts</div><div class="v">${execs.items.length}</div></div>
+      <div class="card kpi"><div class="l">Deal signals</div><div class="v">${deals.items.length}</div></div>
+      <div class="card kpi"><div class="l">Emerging India funds</div><div class="v">${emerg.items.length}</div><div class="small faint">${emerg.items.filter((e) => e.status === "Launched").length} launched</div></div></div>
+    <div class="card tablewrap" style="margin-bottom:12px"><h2>Funds (Tabs 1 and 4)</h2>${fwTable(["Fund", "Pipeline", "Priority", "India exposure", "Verification", "RM owner"], fundRows, "No funds recorded yet.")}</div>
+    <div class="card tablewrap" style="margin-bottom:12px"><h2>Senior movements (Tab 5)</h2>${fwTable(["Executive", "Movement", "Designation", "Date", "RM owner"], execRows, "No movement alerts recorded yet.")}</div>
+    <div class="card tablewrap" style="margin-bottom:12px"><h2>Bulk and block deal signals (Tab 6)</h2>${fwTable(["Security", "Buyer / seller", "Date", "RM owner", "Source"], dealRows, "No deal signals recorded yet.")}</div>
+    <div class="card tablewrap" style="margin-bottom:12px"><h2>Emerging India funds (Tab 3)</h2>${fwTable(["Fund", "Status", "Jurisdiction", "RM owner"], emergRows, "No emerging funds recorded yet.")}</div>
+    <div class="card tablewrap"><h2>Approvals recorded</h2>${approvals}</div>`;
+};
+AFTER.framework = () => {
+  const b = document.getElementById("fw_add");
+  if (!b) return;
+  b.onclick = () => guard(async () => {
+    const evidence = document.getElementById("fw_ev").value.trim();
+    if (!evidence) throw new Error("Enter the written approval reference");
+    await post("/api/framework/approvals", { gate: document.getElementById("fw_gate").value, evidence,
+      note: document.getElementById("fw_note").value.trim() });
+    toast("Approval recorded");
+    render();
+  });
+};
 
 // ---------- Module 12: governance
 PAGES.governance = async () => {
