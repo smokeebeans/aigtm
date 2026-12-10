@@ -15,9 +15,11 @@ from fastapi.responses import HTMLResponse
 
 from . import ai, auth, compliance as CP, config as C, db, delivery as D, engagement as E, intelligence as I, jobs, seed, sources
 from . import undo_policy as UP
+from . import framework_api
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 app = FastAPI(title="AIGTM", docs_url="/api/docs", openapi_url="/api/openapi.json")
+app.include_router(framework_api.router)
 app.mount("/static", StaticFiles(directory=os.path.join(ROOT, "static")), name="static")
 
 KINDS = {"signal", "opportunity", "account", "contact", "sequence", "content", "lead", "activity", "handover", "plan", "list", "brief", "newsletter"}
