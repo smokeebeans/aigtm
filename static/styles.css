@@ -173,18 +173,14 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
   table { font-size: 13px; }
 }
 
-/* Dark sidebar with EvolvWorks branding */
-.side.dark { background: #0f1f1a; color: #e6eee9; border-right: none; }
-.side.dark::before { display: none; }
-.side.dark .brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 14px; }
-.side.dark .brand img { height: 34px; width: auto; background: #fff; border-radius: 8px; padding: 3px 6px; }
-.side.dark .brand b { display: block; font-size: 15px; color: #fff; letter-spacing: .02em; }
-.side.dark .brand span { display: block; font-size: 10px; color: #8fb3a2; letter-spacing: .12em; text-transform: uppercase; }
-.side.dark .nav-group { color: #7f9a8e; }
-.side.dark .nav a { color: #b8c9c0; }
-.side.dark .nav a:hover { background: #17302a; color: #fff; }
-.side.dark .nav a.on { background: #1f3d33; color: #d7f35a; font-weight: 600; }
-.side.dark .nav .num { border-color: #2c4a40; color: #8fb3a2; }
-.side.dark .nav a.on .num { border-color: #d7f35a; color: #d7f35a; }
+/* Sidebar in EvolvWorks logo colours: deep indigo with violet and purple accents */
+.side.dark { background: linear-gradient(180deg, #1b1247 0%, #120d33 100%); color: #ece9f7; border-right: none; }
+.side.dark::before { background: linear-gradient(100deg, #a63bd8 0%, #7b3fe0 45%, #4b3fe6 75%, #1b22cc 100%); }
+.side.dark .nav-group { color: #a993ff; }
+.side.dark .nav a { color: #cfc8ea; }
+.side.dark .nav a:hover { background: rgba(166, 59, 216, .18); color: #fff; }
+.side.dark .nav a.on { background: rgba(166, 59, 216, .32); color: #fff; font-weight: 600; }
+.side.dark .nav .num { border-color: #4b3fe6; color: #d58cf5; }
+.side.dark .nav a.on .num { border-color: #d58cf5; color: #fff; }
 .side.dark [style*="var(--text)"] { color: #fff !important; }
-.side.dark .small { color: #9fb8ad; }
+.side.dark .small { color: #b9b2d6; }

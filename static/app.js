@@ -228,7 +228,6 @@ async function render() {
 function renderSide() {
   const side = document.getElementById("side");
   side.innerHTML = `<a class="brand" href="#/dashboard" style="text-decoration:none"><img class="wordmark" src="/static/evolvworks-logo.png" alt="EvolvWorks"><span class="product">AI GTM Platform</span></a>` +
-    `<div class="brand"><img src="/static/evolvworks-logo.png" alt="EvolvWorks"><div><b>AIGTM</b><span>Intelligence</span></div></div>` +
     NAV.map(([g, items]) => `<div class="nav-group">${g}</div><nav class="nav">` + items.map(([k, label, n]) =>
       `<a href="#/${k}" class="${(k.includes("/") ? (S.page + "/" + S.arg) === k : S.page === k || (k === "accounts" && S.page === "account")) ? "on" : ""}"><span class="num">${n}</span>${label}</a>`).join("") + "</nav>").join("") +
     `<div class="nav-group">Account</div><div class="small muted" style="padding:0 8px"><b style="color:var(--text)">${esc(S.me.user.name || "")}</b><br>${esc(S.me.user.email)}<br>Role: <b>${esc(S.me.tenant.role)}</b> · <a href="#" data-act="profile">Edit profile</a><br><a href="#/governance">⚙ Settings &amp; governance</a></div>
@@ -1235,8 +1234,25 @@ const fwTable = (cols, rows, empty) => rows.length
   : `<p class="muted">${empty}</p>`;
 const fwList = (items) => items.map((x) => `<div>${esc(x)}</div>`).join("");
 
+// Live counts for each Tab 1 point, from records already stored in the app
+const tab1Live = (funds, sigs) => {
+  const india = funds.filter((f) => /india/i.test(f.jurisdiction || ""));
+  const verified = funds.filter((f) => f.verification_status === "verified").length;
+  const prio = funds.filter((f) => f.priority).length;
+  const rm = funds.filter((f) => f.rm_owner).length;
+  const custody = funds.filter((f) => f.pipeline === "india_custody").length;
+  return {
+    "1.1": `${sigs.length} fund notice${sigs.length === 1 ? "" : "s"} from SEC EDGAR, all unverified until checked`,
+    "1.2": `${india.length} Indian fund record${india.length === 1 ? "" : "s"}; ${custody} in the custody pipeline`,
+    "1.5": `${verified} of ${funds.length} fund record${funds.length === 1 ? "" : "s"} verified`,
+    "1.6": `${prio} fund${prio === 1 ? "" : "s"} with a priority set`,
+    "1.7": `${rm} fund${rm === 1 ? "" : "s"} with a named RM owner`,
+    "1.9": `${funds.length} funds, ${sigs.length} SEC notices stored`,
+  };
+};
+
 // Tab 1: one panel per workstream point, with its signals, sources and research (data in static/tab1_sources.json)
-const tab1SourcesHtml = (d) => {
+const tab1SourcesHtml = (d, live) => {
   const src = (x) => `<div class="small"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>
     <span class="faint">${x.checked ? "· checked on the site" : "· from a search summary, check before use"}</span></div>`;
   const signal = (x) => `<div class="card" style="margin:6px 0;padding:10px 12px">
@@ -1247,6 +1263,7 @@ const tab1SourcesHtml = (d) => {
   const panels = d.points.map((p) => `<div class="card" style="margin-bottom:12px">
     <div class="row"><span class="faint">Point ${esc(p.point)}</span></div>
     <h3 style="margin:4px 0 8px">${esc(p.heading)}</h3>
+    <div class="small" style="margin:6px 0 10px"><b>Live:</b> ${esc((live && live[p.point]) || "Nothing stored yet")}</div>
     <div class="grid g2">
       <div>
         <div class="small faint" style="margin-bottom:4px">Watching for</div>
@@ -1336,7 +1353,7 @@ PAGES.framework = async () => {
   if (!one) {
     return head("AIGTM dashboard", flow.subtitle, "") + summary;
   }
-  const sourcesHtml = one.number === 1 ? tab1SourcesHtml(await api("/static/tab1_sources.json")) : "";
+  const sourcesHtml = one.number === 1 ? tab1SourcesHtml(await api("/static/tab1_sources.json"), tab1Live(funds.items, sig.items)) : "";
   // Records shown with each module: Tab 1 and Tab 4 funds, Tab 3 emerging funds, Tab 5 movements, Tab 6 deals.
   const records = {
     1: [secCard, fundsCard], 2: [], 3: [emergCard], 4: [fundsCard], 5: [execCard], 6: [dealCard],
