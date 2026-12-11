@@ -9,8 +9,8 @@ import urllib.request
 from . import ai, config as C, db, intelligence as I, sources
 
 CADENCE = [  # EvolvWorks workbook sequence: email and LinkedIn run in parallel
-    (1, 0, "linkedin", "Connection note that refers to the signal. No pitch."),
-    (2, 0, "email", "First email in a formal, professional banking tone: 'Dear <first name>', then one sentence introducing Kotak Custody Services, part of Kotak Mahindra Bank, and its custody and fund services for international investors in India; then one sentence noticing the signal (cite it with its source and date) and saying it is a good opportunity to connect; then 'Would you be open to a brief introductory conversation?'; sign off 'Kind regards', '[Your name]', 'Kotak Custody Services'. Only state facts from the cited signal; no unverified claims, no urgency, no exclamation marks."),
+    (1, 0, "linkedin", "Short connection note. Say you read about the company in the named publication (no numbers or statistics). Ask for their ideas and whether they would be open to connect. No pitch."),
+    (2, 0, "email", "Simple first email with a subject line. Greet with the first name. One short sentence: you read about the company in the named publication (no numbers or statistics). Ask for their ideas on it. Ask whether they would be open to a short call to connect. Sign off with [Your name]. Keep it under 80 words. No product pitch."),
     (3, 3, "linkedin", "Share a relevant asset from the content library."),
     (4, 6, "email", "Case study or checklist matched to the persona's stage."),
     (5, 10, "linkedin", "Short question about the use case."),
@@ -49,6 +49,10 @@ company, built from the verified signal below. Rules:
 - No generic mass-mail phrasing, no "Dear Sir/Madam", no competitor names, nothing about private life.
 - Short: LinkedIn notes under 300 characters; emails under 120 words with a subject line.
 - One soft, specific call to action per message.
+- First message (step 1): very simple and short. Do NOT mention any numbers, statistics, amounts, percentages or rankings.
+  Only mention the company name and where the news was published (for example "I read about X in Y"). Ask for their
+  view or ideas, and ask whether they would be open to a short call to connect. Use plain, correct English.
+- Use short sentences. Do not use marketing words or exaggeration.
 Return {"steps": [{"n": 1, "channel": "linkedin|email", "subject": "", "body": ""}], "angle": "one line: the angle used"}"""
 
 
@@ -101,9 +105,10 @@ def draft_sequence(tenant_id, contact_id, opportunity_id=None, user=None, progre
         else:  # template fallback, still anchored on the real signal
             subject = "%s and %s" % (acc["name"], sig["type_label"].split("/")[0].strip().lower()) if ch == "email" else ""
             body = {
-                1: "Hi %s, I saw %s's news (%s). I work with teams going through similar changes and would value connecting." % (first, acc["name"], sig["title"][:120]),
-                2: "Dear %s,\n\nI'm reaching out from Kotak Custody Services, part of Kotak Mahindra Bank, to introduce our custody and fund services for international investors in India.\n\nI noticed %s (%s, %s) and thought it would be a good opportunity to connect.\n\nWould you be open to a brief introductory conversation?\n\nKind regards,\n[Your name]\nKotak Custody Services" % (
-                    first, sig["title"][:140], sig["publisher"], I._fmt_date(sig.get("published_at"))),
+                1: "Hi %s,\n\nI read about %s in %s. I would be glad to hear your ideas on it.\n\nWould you be open to a short call to connect?\n\nBest regards,\n[Your name]" % (
+                    first, acc["name"], sig["publisher"]),
+                2: "Hi %s,\n\nI wanted to follow up on my note about %s. I would still value your ideas on it.\n\nWould a short call work for you?\n\nBest regards,\n[Your name]" % (
+                    first, acc["name"]),
                 3: "Thought this might be useful given %s's recent move: [resource from the content library]" % acc["name"],
                 4: "Hi %s, following up with a short case study relevant to %s's %s. Happy to share the details if helpful." % (first, acc["name"], sig["type_label"].lower()),
                 5: "Quick question, %s: who on your side is shaping the plan after %s?" % (first, sig["title"][:80]),
