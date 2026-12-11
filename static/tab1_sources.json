@@ -1,0 +1,236 @@
+{
+ "intro": "Each point lists what we watch, the sources, and the research so far. Signals appear here once a source is checked and logged. Sources marked \"from a search summary\" must be checked before use.",
+ "points": [
+  {
+   "point": "1.1",
+   "heading": "Global Fund Discovery",
+   "signals": [
+    "New registrations by date in the CSSF and Central Bank of Ireland registers",
+    "US Form D fund notices in SEC EDGAR",
+    "New listings in the MAS collective investment scheme section"
+   ],
+   "sources": [
+    {
+     "name": "SEC EDGAR full-text search",
+     "url": "https://www.sec.gov/edgar/search/",
+     "checked": true
+    },
+    {
+     "name": "CSSF Search Entities",
+     "url": "https://edesk.apps.cssf.lu/search-entities/search",
+     "checked": true
+    },
+    {
+     "name": "Central Bank of Ireland CIS register",
+     "url": "https://registers.centralbank.ie/FundSearchpage.aspx",
+     "checked": true
+    },
+    {
+     "name": "SEC Form D data sets",
+     "url": "https://www.sec.gov/dera/data/form-d",
+     "checked": false
+    }
+   ],
+   "note": "Form D shows the target amount and the amount sold to date. It is not the final fund size.",
+   "signals_found": []
+  },
+  {
+   "point": "1.2",
+   "heading": "Indian Fund & Custody Discovery",
+   "signals": [
+    "New AIF registrations. The registration number shows the category and the financial year of approval (for example IN/AIF3/24-25/...)"
+   ],
+   "sources": [
+    {
+     "name": "SEBI",
+     "url": "https://www.sebi.gov.in/",
+     "checked": true
+    },
+    {
+     "name": "MCA portal",
+     "url": "https://www.mca.gov.in/",
+     "checked": true
+    }
+   ],
+   "note": "Recent AIF examples from a secondary list, to check against SEBI: TCG Equity Opportunities AIF Trust (IN/AIF3/24-25/1618); ValueQuest India Investment Trust (IN/AIF3/24-25/1508); Franklin Templeton Category II AIF Trust (IN/AIF2/24-25/1592); Business Excellence Trust II (IN/AIF1/25-26/1979, listed as Category II but the prefix suggests Category I).",
+   "signals_found": [
+    {
+     "date": "FY 2024-25",
+     "source": "IDFC First Bank AIF list (secondary, not yet checked on SEBI)",
+     "title": "TCG Equity Opportunities AIF Trust (IN/AIF3/24-25/1618)",
+     "detail": "Category III AIF, per the secondary list."
+    },
+    {
+     "date": "FY 2024-25",
+     "source": "IDFC First Bank AIF list (secondary, not yet checked on SEBI)",
+     "title": "ValueQuest India Investment Trust (IN/AIF3/24-25/1508)",
+     "detail": "Category III AIF, per the secondary list."
+    },
+    {
+     "date": "FY 2024-25",
+     "source": "IDFC First Bank AIF list (secondary, not yet checked on SEBI)",
+     "title": "Franklin Templeton Category II AIF Trust (IN/AIF2/24-25/1592)",
+     "detail": "Category II AIF, per the secondary list."
+    },
+    {
+     "date": "FY 2025-26",
+     "source": "IDFC First Bank AIF list (secondary, not yet checked on SEBI)",
+     "title": "Business Excellence Trust II (IN/AIF1/25-26/1979)",
+     "detail": "Listed as Category II, but the prefix suggests Category I. Check on SEBI."
+    }
+   ]
+  },
+  {
+   "point": "1.3",
+   "heading": "Regulatory Source Monitoring",
+   "signals": [
+    "Each register's search result page is a regular check point",
+    "Registers with a date filter (CSSF) allow a regular monthly count"
+   ],
+   "sources": [
+    {
+     "name": "SEBI",
+     "url": "https://www.sebi.gov.in/",
+     "checked": true
+    },
+    {
+     "name": "MCA",
+     "url": "https://www.mca.gov.in/",
+     "checked": true
+    },
+    {
+     "name": "SEC EDGAR",
+     "url": "https://www.sec.gov/edgar/search/",
+     "checked": true
+    },
+    {
+     "name": "FCA Register",
+     "url": "https://register.fca.org.uk/s/fund-search",
+     "checked": true
+    },
+    {
+     "name": "CSSF",
+     "url": "https://edesk.apps.cssf.lu/search-entities/search",
+     "checked": true
+    },
+    {
+     "name": "Central Bank of Ireland",
+     "url": "https://registers.centralbank.ie/FundSearchpage.aspx",
+     "checked": true
+    },
+    {
+     "name": "MAS",
+     "url": "https://www.mas.gov.sg/regulation/capital-markets/offers-of-collective-investment-schemes",
+     "checked": true
+    }
+   ],
+   "note": "The MAS register list itself was not opened. The MCA search form was not opened.",
+   "signals_found": []
+  },
+  {
+   "point": "1.4",
+   "heading": "Historical Update Frequency",
+   "signals": [
+    "Dates of new records for each source over the last 12 months, recorded once per source, to set checking days"
+   ],
+   "sources": [
+    {
+     "name": "CSSF Search Entities (date filter)",
+     "url": "https://edesk.apps.cssf.lu/search-entities/search",
+     "checked": true
+    }
+   ],
+   "note": "No history has been collected yet.",
+   "signals_found": []
+  },
+  {
+   "point": "1.5",
+   "heading": "Fund Verification",
+   "signals": [
+    "Registration number matches the register entry",
+    "Manager and legal entity match the register entry",
+    "Keep the register URL and the date of the check as evidence"
+   ],
+   "sources": [
+    {
+     "name": "FCA fund search",
+     "url": "https://register.fca.org.uk/s/fund-search",
+     "checked": true
+    },
+    {
+     "name": "Central Bank of Ireland CIS register",
+     "url": "https://registers.centralbank.ie/FundSearchpage.aspx",
+     "checked": true
+    },
+    {
+     "name": "CSSF Search Entities",
+     "url": "https://edesk.apps.cssf.lu/search-entities/search",
+     "checked": true
+    }
+   ],
+   "note": "The fund status field was not checked in this pass.",
+   "signals_found": []
+  },
+  {
+   "point": "1.6",
+   "heading": "Fund Scoring & Prioritisation",
+   "signals": [
+    "Strategy and India mandate: from the fund's own public materials",
+    "AUM and size: fund reports, or Form D amounts (see the note under 1.1)",
+    "Custody need: domicile and existing custodian"
+   ],
+   "sources": [],
+   "note": "No scores have been produced. Scoring needs Kotak's agreed weights.",
+   "signals_found": []
+  },
+  {
+   "point": "1.7",
+   "heading": "RM Assignment & Intelligence Briefs",
+   "signals": [
+    "Matching uses the RM intake answers (regions, fund types, strategies)",
+    "Each brief cites the register entry and the date of the check"
+   ],
+   "sources": [
+    {
+     "name": "RM intake form",
+     "url": "https://aigtm.evolvworks.ai/static/intake.html",
+     "checked": true
+    }
+   ],
+   "note": "No briefs have been produced.",
+   "signals_found": []
+  },
+  {
+   "point": "1.8",
+   "heading": "RM Intake Form",
+   "signals": [
+    "Fund types, regions and minimum fund size are collected in the intake form"
+   ],
+   "sources": [
+    {
+     "name": "RM intake form",
+     "url": "https://aigtm.evolvworks.ai/static/intake.html",
+     "checked": true
+    }
+   ],
+   "note": "",
+   "signals_found": []
+  },
+  {
+   "point": "1.9",
+   "heading": "Dashboard & Reporting",
+   "signals": [
+    "This page shows Tab 1 with its workstreams, sources and funds recorded under it"
+   ],
+   "sources": [],
+   "note": "Source freshness and RM assignments are not shown yet.",
+   "signals_found": []
+  }
+ ],
+ "not_checked": [
+  "SEBI AIF list page (not opened)",
+  "MCA company and LLP search form (not opened)",
+  "SEC Form D data sets (search-result link only)",
+  "MAS restricted schemes list (mentioned in a summary, not opened)"
+ ]
+}

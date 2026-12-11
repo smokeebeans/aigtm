@@ -146,16 +146,7 @@ function summarize(r) {
 // Sidebar follows the two flows: 02 Fund & custody signals and 03 Personalized relationship activation.
 // Other pages stay reachable by direct link; they are only hidden from the menu.
 const NAV = [
-  ["Overview", [["dashboard", "Dashboard", "◎"], ["framework", "AIGTM dashboard", "◈"]]],
-  ["Fund formation", [["formation", "New fund formations", "◆"]]],
-  ["02 · Fund & custody signals", [["signals", "Spot fund signals", 1], ["opportunities", "Verify opportunities", 2],
-    ["accounts", "Enrich fund profiles", 3], ["approvals", "Route to RMs", 4]]],
-  ["03 · Personalized relationship activation", [["people", "Detect personal signals", 1], ["review", "Find relevant touchpoints", 2],
-    ["inbox", "Prepare RM brief", 3], ["leads", "Enable warm outreach", 4]]],
-  ["GTM workflow", [["accounts", "Accounts", 4], ["people", "Decision makers", 5], ["scoring", "Scoring", 6],
-    ["leads", "Leads", 7], ["approvals", "Human approval · EvolvWorks", 8], ["handover", "Sales handover", 9]]],
-  ["Intelligence delivery", [["review", "Review & release", "✓"], ["allocation", "RM allocation & overview", "⇄"], ["inbox", "RM inbox", "✉"], ["tracker", "Intelligence tracker", "◷"]]],
-  ["Audit", [["activity", "Activity & undo", "↶"]]],
+  ["", [["framework", "AIGTM dashboard", "◈"]]],
 ];
 
 window.addEventListener("hashchange", route);
@@ -179,7 +170,7 @@ setInterval(() => {
 }, 15000);
 function route() {
   const h = (location.hash || "#/dashboard").slice(2).split("/");
-  S.page = h[0] || "dashboard"; S.arg = h[1] || null;
+  S.page = h[0] || "framework"; S.arg = h[1] || null;
   render();
 }
 
@@ -235,7 +226,7 @@ function renderSide() {
   const side = document.getElementById("side");
   side.innerHTML = `<a class="brand" href="#/dashboard" style="text-decoration:none"><img class="wordmark" src="/static/evolvworks-logo.png" alt="EvolvWorks"><span class="product">AI GTM Platform</span></a>` +
     NAV.map(([g, items]) => `<div class="nav-group">${g}</div><nav class="nav">` + items.map(([k, label, n]) =>
-      `<a href="#/${k}" class="${S.page === k || (k === "accounts" && S.page === "account") ? "on" : ""}"><span class="num">${n}</span>${label}</a>`).join("") + "</nav>").join("") +
+      `<a href="#/${k}" class="${(k.includes("/") ? (S.page + "/" + S.arg) === k : S.page === k || (k === "accounts" && S.page === "account")) ? "on" : ""}"><span class="num">${n}</span>${label}</a>`).join("") + "</nav>").join("") +
     `<div class="nav-group">Account</div><div class="small muted" style="padding:0 8px"><b style="color:var(--text)">${esc(S.me.user.name || "")}</b><br>${esc(S.me.user.email)}<br>Role: <b>${esc(S.me.tenant.role)}</b> · <a href="#" data-act="profile">Edit profile</a><br><a href="#/governance">⚙ Settings &amp; governance</a></div>
      <div style="padding:8px"><button class="btn sm" data-act="logout">Sign out</button></div>
      <div class="small faint" style="padding:0 8px 12px;line-height:1.7">${legalLinks()}</div>`;
@@ -1240,6 +1231,37 @@ const fwTable = (cols, rows, empty) => rows.length
   : `<p class="muted">${empty}</p>`;
 const fwList = (items) => items.map((x) => `<div>${esc(x)}</div>`).join("");
 
+// Tab 1: one panel per workstream point, with its signals, sources and research (data in static/tab1_sources.json)
+const tab1SourcesHtml = (d) => {
+  const src = (x) => `<div class="small"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>
+    <span class="faint">${x.checked ? "· checked on the site" : "· from a search summary, check before use"}</span></div>`;
+  const signal = (x) => `<div class="card" style="margin:6px 0;padding:10px 12px">
+    <div class="small faint">${esc(x.date || "")} · ${esc(x.source || "")}</div>
+    <div><b>${esc(x.title)}</b></div>
+    ${x.detail ? `<div class="small">${esc(x.detail)}</div>` : ""}
+    ${x.url ? `<div class="small"><a href="${esc(x.url)}" target="_blank" rel="noopener">Open source</a></div>` : ""}</div>`;
+  const panels = d.points.map((p) => `<div class="card" style="margin-bottom:12px">
+    <div class="row"><span class="faint">Point ${esc(p.point)}</span></div>
+    <h3 style="margin:4px 0 8px">${esc(p.heading)}</h3>
+    <div class="grid g2">
+      <div>
+        <div class="small faint" style="margin-bottom:4px">Watching for</div>
+        <div class="small">${fwList(p.signals)}</div>
+        <div class="small faint" style="margin:12px 0 4px">Sources</div>
+        ${p.sources.length ? p.sources.map(src).join("") : `<div class="small faint">No source assigned yet</div>`}
+      </div>
+      <div>
+        <div class="small faint" style="margin-bottom:4px">Signals</div>
+        ${p.signals_found && p.signals_found.length ? p.signals_found.map(signal).join("") : `<div class="small faint">No signals logged yet.</div>`}
+      </div>
+    </div>
+    ${p.note ? `<div class="small" style="margin-top:10px"><b>Research so far.</b> ${esc(p.note)}</div>` : ""}
+  </div>`).join("");
+  return `<h2 style="margin:22px 0 8px">Research and signals by point</h2>
+    <p class="small muted">${esc(d.intro)}</p>${panels}
+    <div class="card"><h3 style="margin:0 0 6px">Not checked yet</h3><div class="small">${fwList(d.not_checked)}</div></div>`;
+};
+
 PAGES.framework = async () => {
   const [flow, funds, execs, deals, emerg, appr] = await Promise.all([
     api("/static/framework_flow.json"),
@@ -1249,10 +1271,14 @@ PAGES.framework = async () => {
     api("/api/framework/records/fw_emerging?limit=200"),
     api("/api/framework/records/fw_approval?limit=200"),
   ]);
+  const num = Number(S.arg);
+  const one = num >= 1 && num <= flow.tabs.length ? flow.tabs[num - 1] : null;
+
   const summary = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Executive summary</h2>
     <table><tr><th>Tab</th><th>Intelligence module</th><th>Aim / business objective</th><th>Outcome: how we achieve it</th><th>Measured by</th><th>Detailed comments / key dependencies</th></tr>
     ${flow.executive_summary.map((r) => `<tr><td>${esc(r.tab)}</td><td><b>${esc(r.module)}</b></td><td class="small">${esc(r.aim)}</td><td class="small">${esc(r.outcome)}</td><td class="small">${esc(r.measured_by)}</td><td class="small" style="white-space:pre-line">${esc(r.comments)}</td></tr>`).join("")}</table></div>`;
-  const tabs = flow.tabs.map((t) => `<div class="card" style="margin-bottom:12px">
+
+  const tabHtml = (t) => `<div class="card" style="margin-bottom:12px">
     <h2>Tab ${esc(t.number)} · ${esc(t.name)}</h2>
     <p class="small"><b>Aim.</b> ${esc(t.aim)}</p>
     <p class="small"><b>Outcome.</b> ${esc(t.outcome)}</p>
@@ -1261,12 +1287,12 @@ PAGES.framework = async () => {
       ${t.workstreams.map((w) => `<tr><td>${esc(w.point)}</td><td><b>${esc(w.heading)}</b></td><td class="small">${fwList(w.activities)}</td><td class="small">${esc(w.output)}</td></tr>`).join("")}</table></div>
     <h3 style="margin:14px 0 6px">Platform and source links</h3>
     <div class="tablewrap"><table><tr><th>Platform / source</th><th>Direct URL</th><th>Purpose / use</th></tr>
-      ${t.sources.map((s) => `<tr><td><b>${esc(s.name)}</b></td><td class="small"><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a></td><td class="small">${esc(s.purpose)}</td></tr>`).join("")}</table></div>
+      ${t.sources.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td class="small"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.url)}</a></td><td class="small">${esc(x.purpose)}</td></tr>`).join("")}</table></div>
     ${t.actions.length ? `<h3 style="margin:14px 0 6px">Actions, approvals and implementation notes</h3><div class="small">${t.actions.map((a) => `<p style="white-space:pre-line">${esc(a)}</p>`).join("")}</div>` : ""}
     <h3 style="margin:14px 0 6px">Screenshot and evidence tracking</h3>
     <p class="small">${esc(flow.evidence_requirement)}</p>
     <div class="small">${t.evidence.map((e, i) => `<div>SS-${esc(t.number)}-${String(i + 1).padStart(2, "0")} · ${esc(e)}</div>`).join("")}</div>
-  </div>`).join("");
+  </div>`;
 
   const approvals = fwTable(["Gate", "Evidence", "Note", "Recorded by"], appr.items.map((a) =>
     `<tr><td>${esc(FW_GATES[a.gate] || a.gate)}</td><td>${esc(a.evidence)}</td><td class="small">${esc(a.note || "")}</td><td class="small">${esc(a.recorded_by || "")}</td></tr>`),
@@ -1282,6 +1308,10 @@ PAGES.framework = async () => {
     <td class="small">${esc(d.rm_owner || "—")}</td><td class="small"><a href="${esc(d.disclosure_url)}" target="_blank" rel="noopener">Disclosure</a></td></tr>`);
   const emergRows = emerg.items.slice(0, 15).map((e) => `<tr><td><b>${esc(e.name)}</b></td><td>${e.status === "Launched" ? P("ok", "Launched") : P("warn", "Emerging")}</td>
     <td class="small">${esc(e.jurisdiction || "")}</td><td class="small">${esc(e.rm_owner || "—")}</td></tr>`);
+  const fundsCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Funds recorded</h2>${fwTable(["Fund", "Pipeline", "Priority", "India exposure", "Verification", "RM owner"], fundRows, "No funds recorded yet.")}</div>`;
+  const execCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Senior movements recorded</h2>${fwTable(["Executive", "Movement", "Designation", "Date", "RM owner"], execRows, "No movement alerts recorded yet.")}</div>`;
+  const dealCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Bulk and block deal signals recorded</h2>${fwTable(["Security", "Buyer / seller", "Date", "RM owner", "Source"], dealRows, "No deal signals recorded yet.")}</div>`;
+  const emergCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Emerging India funds recorded</h2>${fwTable(["Fund", "Status", "Jurisdiction", "RM owner"], emergRows, "No emerging funds recorded yet.")}</div>`;
   const form = can("approve") ? `<div class="card" style="margin-bottom:12px"><h2>Record a Kotak approval</h2>
     <p class="small muted">Record only after Kotak has approved in writing. Enter the written reference (email or letter ID).</p>
     <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -1289,18 +1319,20 @@ PAGES.framework = async () => {
       <input id="fw_ev" placeholder="Written approval reference" style="width:260px">
       <input id="fw_note" placeholder="Note (optional)" style="width:200px">
       <button class="btn primary" id="fw_add">Record approval</button></div></div>` : "";
-  const kpis = `<div class="grid g4" style="margin-bottom:12px">
-      <div class="card kpi"><div class="l">Funds</div><div class="v">${funds.items.length}</div><div class="small faint">${funds.items.filter((f) => f.verification_status === "verified").length} verified</div></div>
-      <div class="card kpi"><div class="l">Movement alerts</div><div class="v">${execs.items.length}</div></div>
-      <div class="card kpi"><div class="l">Deal signals</div><div class="v">${deals.items.length}</div></div>
-      <div class="card kpi"><div class="l">Emerging India funds</div><div class="v">${emerg.items.length}</div><div class="small faint">${emerg.items.filter((e) => e.status === "Launched").length} launched</div></div></div>`;
-  const recorded = `<h2 style="margin:22px 0 8px">Recorded work</h2>` + kpis + form +
-    `<div class="card tablewrap" style="margin-bottom:12px"><h2>Funds (Tabs 1 and 4)</h2>${fwTable(["Fund", "Pipeline", "Priority", "India exposure", "Verification", "RM owner"], fundRows, "No funds recorded yet.")}</div>
-    <div class="card tablewrap" style="margin-bottom:12px"><h2>Senior movements (Tab 5)</h2>${fwTable(["Executive", "Movement", "Designation", "Date", "RM owner"], execRows, "No movement alerts recorded yet.")}</div>
-    <div class="card tablewrap" style="margin-bottom:12px"><h2>Bulk and block deal signals (Tab 6)</h2>${fwTable(["Security", "Buyer / seller", "Date", "RM owner", "Source"], dealRows, "No deal signals recorded yet.")}</div>
-    <div class="card tablewrap" style="margin-bottom:12px"><h2>Emerging India funds (Tab 3)</h2>${fwTable(["Fund", "Status", "Jurisdiction", "RM owner"], emergRows, "No emerging funds recorded yet.")}</div>
-    <div class="card tablewrap"><h2>Approvals recorded</h2>${approvals}</div>`;
-  return head("AIGTM dashboard", flow.subtitle, "") + summary + tabs + recorded;
+  const approvalsCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Kotak approvals recorded</h2>${approvals}</div>`;
+
+  const tabBar = `<div class="tabs">${[["", "Summary"]].concat(flow.tabs.map((t) => [String(t.number), t.name])).map(([k, l]) =>
+    `<a href="#/framework${k ? "/" + k : ""}" class="${(S.arg || "") === k ? "on" : ""}">${esc(l)}</a>`).join("")}</div>`;
+  if (!one) {
+    return head("AIGTM dashboard", flow.subtitle, "") + tabBar + summary;
+  }
+  const sourcesHtml = one.number === 1 ? tab1SourcesHtml(await api("/static/tab1_sources.json")) : "";
+  // Records shown with each module: Tab 1 and Tab 4 funds, Tab 3 emerging funds, Tab 5 movements, Tab 6 deals.
+  const records = {
+    1: [fundsCard], 2: [], 3: [emergCard], 4: [fundsCard], 5: [execCard], 6: [dealCard],
+  }[one.number] || [];
+  return head("AIGTM dashboard", one.name, "") + tabBar + tabHtml(one) + sourcesHtml +
+    `<h2 style="margin:18px 0 8px">Recorded work</h2>` + form + records.join("") + approvalsCard;
 };
 AFTER.framework = () => {
   const b = document.getElementById("fw_add");
