@@ -1244,20 +1244,23 @@ const tab1Results = (funds, allSigs) => {
   const strip = `<div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:12px">
     ${stat(sigs.length, "SEC fund notices")}${stat(regs.length, "Central Bank register snapshots")}
     ${stat(india.length, "Indian fund records")}${stat(verified + " / " + funds.length, "Funds verified")}</div>`;
-  const signalRows = [...sigs.map((x) => ({ x, type: "SEC Form D notice", date: x.filed_on || "", link: x.source_url, status: "Unverified", next: "Check filing and RM fit" })),
-    ...regs.map((x) => ({ x, type: "Central Bank register", date: x.as_at || x.fetched_on || "", link: x.source_url, status: "Unverified", next: "Read register for fund names" }))]
-    .sort((a, b) => (b.date || "").localeCompare(a.date || ""))
-    .slice(0, 60).map((r) => `<tr><td><b>${esc(r.x.name)}</b>${r.x.cik ? `<div class="small faint">CIK ${esc(r.x.cik)}</div>` : ""}</td>
-      <td class="small">${esc(r.type)}</td><td class="small">${esc(r.date || "—")}</td>
-      <td>${P("", r.status)}</td><td class="small">${esc(r.next)}</td>
-      <td class="small"><a href="${esc(r.link)}" target="_blank" rel="noopener">Source</a></td></tr>`);
-  const signals = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Signals with sources</h2>
-    <p class="small muted">Every row links to its source. Items stay unverified until checked against the source.</p>
+  const discoveryRows = sigs.slice(0, 60).map((x) => `<tr><td><b>${esc(x.name)}</b><div class="small faint">CIK ${esc(x.cik || "")}</div></td>
+    <td class="small">${esc(x.filed_on || "—")}</td><td class="small">Not set</td><td>${P("", "Unverified")}</td>
+    <td class="small"><a href="${esc(x.source_url)}" target="_blank" rel="noopener">SEC filing</a></td></tr>`);
+  const discovery = `<div class="card tablewrap" style="margin-bottom:12px"><h2>1.1 Global fund discovery</h2>
+    <p class="small muted">Runs the SEC EDGAR Form D feed and lists new fund offering notices. A filing does not state India exposure, so that column stays "Not set" until an analyst sets it from a source.</p>
     <div class="row" style="gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
-      <button class="btn primary" id="fw_sec_sync">Check SEC feed now</button>
-      <button class="btn" id="fw_cbi_sync">Check Central Bank registers now</button>
+      <button class="btn primary" id="fw_sec_sync">Run discovery now</button>
       <span class="small faint" id="fw_sec_msg"></span></div>
-    ${fwTable(["Fund or register", "Signal", "Date", "Status", "Next action", "Source"], signalRows, "No signals stored yet. Press a check button to collect them.")}</div>`;
+    ${fwTable(["Fund", "Filed", "India exposure", "Verification", "Source"], discoveryRows, "No notices yet. Press Run discovery now.")}</div>`;
+  const regRows = regs.slice(0, 20).map((x) => `<tr><td><b>${esc(x.name)}</b></td>
+    <td class="small">As at ${esc(x.as_at || "not stated")}</td><td class="small">${esc(String(x.file_bytes || 0))} bytes, checked ${esc(x.fetched_on || "")}</td>
+    <td class="small"><a href="${esc(x.source_url)}" target="_blank" rel="noopener">Central Bank downloads</a></td></tr>`);
+  const monitoring = `<div class="card tablewrap" style="margin-bottom:12px"><h2>1.3 Regulatory source monitoring: Central Bank of Ireland</h2>
+    <p class="small muted">Dated snapshots of the fund registers. Names inside each register are not read yet, so no fund records are created from them.</p>
+    <div class="row" style="gap:8px;align-items:center;margin-bottom:10px"><button class="btn" id="fw_cbi_sync">Check Central Bank registers now</button><span class="small faint" id="fw_cbi_msg"></span></div>
+    ${fwTable(["Register", "Date stated", "File", "Source"], regRows, "No snapshots yet. Press the button to check.")}</div>`;
+  const signals = discovery + monitoring;
   return strip + signals;
 };
 
