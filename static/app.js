@@ -1240,9 +1240,27 @@ const fwTable = (cols, rows, empty) => rows.length
   ? `<table><tr>${cols.map((c) => `<th>${c}</th>`).join("")}</tr>${rows.join("")}</table>`
   : `<p class="muted">${empty}</p>`;
 
+const fwFlowHtml = (flow) => {
+  const summary = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Executive summary</h2>
+    <table><tr><th>Tab</th><th>Module</th><th>Aim</th><th>Outcome</th><th>Measured by</th></tr>
+    ${flow.executive_summary.map((r) => `<tr><td>${esc(r.tab)}</td><td><b>${esc(r.module)}</b></td><td class="small">${esc(r.aim)}</td><td class="small">${esc(r.outcome)}</td><td class="small">${esc(r.measured_by)}</td></tr>`).join("")}</table></div>`;
+  const tabs = flow.tabs.map((t) => `<details class="card" style="margin-bottom:10px"><summary><b>Tab ${esc(t.number)} · ${esc(t.name)}</b> <span class="small faint">${esc(t.status)}</span></summary>
+    <p class="small"><b>Aim.</b> ${esc(t.aim)}</p>
+    <p class="small"><b>Outcome.</b> ${esc(t.outcome)}</p>
+    <div class="tablewrap"><table><tr><th>Point</th><th>Workstream</th><th>Activities</th><th>Expected output</th><th>Status</th></tr>
+      ${t.workstreams.map((w) => `<tr><td>${esc(w.point)}</td><td><b>${esc(w.heading)}</b></td><td class="small">${w.activities.map((a) => `<div>${esc(a)}</div>`).join("")}</td><td class="small">${esc(w.output)}</td><td class="small">${esc(w.status)}</td></tr>`).join("")}</table></div>
+    <p class="small"><b>Sources.</b> ${t.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>`).join(" · ")}</p>
+    ${t.actions.length ? `<div class="small"><b>Actions and approvals.</b>${t.actions.map((a) => `<p>${esc(a)}</p>`).join("")}</div>` : ""}
+    <p class="small faint"><b>Evidence to capture.</b> ${esc(flow.evidence_requirement)} (${t.evidence.map(esc).join(", ")})</p>
+  </details>`).join("");
+  return `<h2 style="margin:18px 0 8px">Flow and intelligence from the Kotak framework sheet</h2>
+    <p class="small muted">Copied from the AIGTM_Kotak_Framework sheet on 10 Dec 2026. Each tab lists its workstreams in order.</p>${summary}${tabs}`;
+};
+
 PAGES.framework = async () => {
-  const [mods, funds, execs, deals, emerg, appr] = await Promise.all([
+  const [mods, flow, funds, execs, deals, emerg, appr] = await Promise.all([
     api("/api/framework/modules"),
+    api("/static/framework_flow.json"),
     api("/api/framework/records/fw_fund?limit=200"),
     api("/api/framework/records/fw_exec?limit=200"),
     api("/api/framework/records/fw_deal?limit=200"),
@@ -1279,7 +1297,7 @@ PAGES.framework = async () => {
       <input id="fw_note" placeholder="Note (optional)" style="width:200px">
       <button class="btn primary" id="fw_add">Record approval</button></div></div>` : "";
   return head("Kotak framework", "The six intelligence modules, their approval gates and the work recorded so far.", "") +
-    `<div class="grid g3" style="margin-bottom:12px">${cards}</div>` + form +
+    `<div class="grid g3" style="margin-bottom:12px">${cards}</div>` + form + fwFlowHtml(flow) +
     `<div class="grid g4" style="margin-bottom:12px">
       <div class="card kpi"><div class="l">Funds</div><div class="v">${funds.items.length}</div><div class="small faint">${funds.items.filter((f) => f.verification_status === "verified").length} verified</div></div>
       <div class="card kpi"><div class="l">Movement alerts</div><div class="v">${execs.items.length}</div></div>
