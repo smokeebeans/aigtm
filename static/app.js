@@ -1244,11 +1244,11 @@ const fwFlowHtml = (flow) => {
   const summary = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Executive summary</h2>
     <table><tr><th>Tab</th><th>Module</th><th>Aim</th><th>Outcome</th><th>Measured by</th></tr>
     ${flow.executive_summary.map((r) => `<tr><td>${esc(r.tab)}</td><td><b>${esc(r.module)}</b></td><td class="small">${esc(r.aim)}</td><td class="small">${esc(r.outcome)}</td><td class="small">${esc(r.measured_by)}</td></tr>`).join("")}</table></div>`;
-  const tabs = flow.tabs.map((t) => `<details class="card" style="margin-bottom:10px"><summary><b>Tab ${esc(t.number)} · ${esc(t.name)}</b> <span class="small faint">${esc(t.status)}</span></summary>
+  const tabs = flow.tabs.map((t) => `<details class="card" style="margin-bottom:10px"><summary><b>Tab ${esc(t.number)} · ${esc(t.name)}</b></summary>
     <p class="small"><b>Aim.</b> ${esc(t.aim)}</p>
     <p class="small"><b>Outcome.</b> ${esc(t.outcome)}</p>
-    <div class="tablewrap"><table><tr><th>Point</th><th>Workstream</th><th>Activities</th><th>Expected output</th><th>Status</th></tr>
-      ${t.workstreams.map((w) => `<tr><td>${esc(w.point)}</td><td><b>${esc(w.heading)}</b></td><td class="small">${w.activities.map((a) => `<div>${esc(a)}</div>`).join("")}</td><td class="small">${esc(w.output)}</td><td class="small">${esc(w.status)}</td></tr>`).join("")}</table></div>
+    <div class="tablewrap"><table><tr><th>Point</th><th>Workstream</th><th>Activities</th><th>Expected output</th></tr>
+      ${t.workstreams.map((w) => `<tr><td>${esc(w.point)}</td><td><b>${esc(w.heading)}</b></td><td class="small">${w.activities.map((a) => `<div>${esc(a)}</div>`).join("")}</td><td class="small">${esc(w.output)}</td></tr>`).join("")}</table></div>
     <p class="small"><b>Sources.</b> ${t.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>`).join(" · ")}</p>
     ${t.actions.length ? `<div class="small"><b>Actions and approvals.</b>${t.actions.map((a) => `<p>${esc(a)}</p>`).join("")}</div>` : ""}
     <p class="small faint"><b>Evidence to capture.</b> ${esc(flow.evidence_requirement)} (${t.evidence.map(esc).join(", ")})</p>
@@ -1270,7 +1270,7 @@ PAGES.framework = async () => {
   const cards = mods.modules.map((m) => {
     const [cls, label] = FW_STATE[m.state] || ["", m.state];
     const gateOk = !m.gate || m.gate_recorded;
-    return `<div class="card"><div class="row"><span class="faint">Tab ${m.number}</span><span class="grow"></span>${P(cls, label)}</div>
+    return `<div class="card"><div class="row"><span class="faint">Tab ${m.number}</span></div>
       <h3 style="margin:6px 0">${esc(m.name)}</h3>
       <div class="small">${m.gate ? `Gate: ${esc(FW_GATES[m.gate] || m.gate)} ${gateOk ? P("ok", "recorded") : P("warn", "not recorded")}` : "No approval gate"}</div>
       <div class="small faint" style="margin-top:6px">${m.view_allowed ? "Open for work" : esc(m.note)}</div></div>`;
