@@ -1,26 +1,6 @@
 (function () {
   var form = document.getElementById('intake');
   var uid = 0;
-  // Every choice list gets an "Other (please specify)" option with its own comment box.
-  form.querySelectorAll('.opts').forEach(function (box) {
-    var inputs = box.querySelectorAll('input');
-    if (!inputs.length) return;
-    var name = inputs[0].name, type = inputs[0].type;
-    var lab = document.createElement('label');
-    lab.innerHTML = '<input type="' + type + '" name="' + name + '" value="Other" data-other-choice="' + name + '"> Other (please specify)';
-    box.appendChild(lab);
-    var txt = document.createElement('input');
-    txt.type = 'text'; txt.placeholder = 'Your own comment'; txt.className = 'other-txt hidden';
-    txt.setAttribute('data-other-text', name);
-    box.parentNode.insertBefore(txt, box.nextSibling);
-  });
-  function syncOther() {
-    form.querySelectorAll('[data-other-text]').forEach(function (t) {
-      var src = form.querySelector('[data-other-choice="' + t.getAttribute('data-other-text') + '"]');
-      t.classList.toggle('hidden', !(src && src.checked));
-    });
-  }
-  form.addEventListener('change', syncOther); syncOther();
 
   function collect() {
     var out = {};
