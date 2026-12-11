@@ -1263,13 +1263,14 @@ const tab1SourcesHtml = (d) => {
 };
 
 PAGES.framework = async () => {
-  const [flow, funds, execs, deals, emerg, appr] = await Promise.all([
+  const [flow, funds, execs, deals, emerg, appr, sig] = await Promise.all([
     api("/static/framework_flow.json"),
     api("/api/framework/records/fw_fund?limit=200"),
     api("/api/framework/records/fw_exec?limit=200"),
     api("/api/framework/records/fw_deal?limit=200"),
     api("/api/framework/records/fw_emerging?limit=200"),
     api("/api/framework/records/fw_approval?limit=200"),
+    api("/api/framework/records/fw_signal?limit=200"),
   ]);
   const num = Number(S.arg);
   const one = num >= 1 && num <= flow.tabs.length ? flow.tabs[num - 1] : null;
@@ -1319,6 +1320,13 @@ PAGES.framework = async () => {
       <input id="fw_ev" placeholder="Written approval reference" style="width:260px">
       <input id="fw_note" placeholder="Note (optional)" style="width:200px">
       <button class="btn primary" id="fw_add">Record approval</button></div></div>` : "";
+  const secRows = sig.items.slice(0, 40).map((x) => `<tr><td><b>${esc(x.name)}</b><div class="small faint">CIK ${esc(x.cik || "")}</div></td>
+    <td class="small">${esc(x.filed_on || "")}</td><td>${P("", "Unverified")}</td>
+    <td class="small"><a href="${esc(x.source_url)}" target="_blank" rel="noopener">SEC filing</a></td></tr>`);
+  const secCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>New fund notices from SEC EDGAR (Form D)</h2>
+    <p class="small muted">Notices are unverified until checked against the filing. The check reads the SEC feed when you press the button.</p>
+    <div class="row" style="gap:8px;align-items:center"><button class="btn primary" id="fw_sec_sync">Check SEC feed now</button><span class="small faint" id="fw_sec_msg"></span></div>
+    ${fwTable(["Fund", "Filed", "Verification", "Source"], secRows, "No notices stored yet. Press the button to check the feed.")}</div>`;
   const approvalsCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Kotak approvals recorded</h2>${approvals}</div>`;
 
   const tabBar = `<div class="tabs">${[["", "Summary"]].concat(flow.tabs.map((t) => [String(t.number), t.name])).map(([k, l]) =>
@@ -1329,12 +1337,18 @@ PAGES.framework = async () => {
   const sourcesHtml = one.number === 1 ? tab1SourcesHtml(await api("/static/tab1_sources.json")) : "";
   // Records shown with each module: Tab 1 and Tab 4 funds, Tab 3 emerging funds, Tab 5 movements, Tab 6 deals.
   const records = {
-    1: [fundsCard], 2: [], 3: [emergCard], 4: [fundsCard], 5: [execCard], 6: [dealCard],
+    1: [secCard, fundsCard], 2: [], 3: [emergCard], 4: [fundsCard], 5: [execCard], 6: [dealCard],
   }[one.number] || [];
   return head("AIGTM dashboard", one.name, "") + tabBar + tabHtml(one) + sourcesHtml +
     `<h2 style="margin:18px 0 8px">Recorded work</h2>` + form + records.join("") + approvalsCard;
 };
 AFTER.framework = () => {
+  const sync = document.getElementById("fw_sec_sync");
+  if (sync) sync.onclick = () => guard(async () => {
+    const r = await post("/api/framework/sync/sec", {});
+    toast(`SEC feed read: ${r.read} notices, ${r.new} new`);
+    render();
+  });
   const b = document.getElementById("fw_add");
   if (!b) return;
   b.onclick = () => guard(async () => {

@@ -9,12 +9,14 @@ Routes:
   POST /api/framework/executives           track an executive (Tab 5, after list approval)
   POST /api/framework/deals                add a verified exchange deal signal (Tab 6, after activation)
   POST /api/framework/emerging             add an emerging India fund (Tab 3, after activation)
+  POST /api/framework/sync/sec             read the SEC Form D feed and store new fund notices (Tab 1)
   GET  /api/framework/records/{kind}       list records of one framework kind
 """
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from . import auth, db
 from . import framework as F
+from . import sec_feed
 
 router = APIRouter()
 
@@ -25,6 +27,7 @@ KINDS = {
     "fw_exec": "executive",
     "fw_deal": "deal",
     "fw_emerging": "emerging",
+    "fw_signal": "signal",
 }
 APPROVAL_GATES = {F.APPROVAL_POLICY, F.APPROVAL_PAID_SOURCE, F.APPROVAL_TARGET_LIST,
                   F.APPROVAL_EXEC_LIST, F.APPROVAL_ACTIVATE}
@@ -150,6 +153,24 @@ def add_emerging(request: Request, p: dict = Body(...)):
                            "registration_source_url", "rm_owner")},
                           status=status, dedup_key=p["source_url"].strip())
     return {"record": row, "created": created, "status": status}
+
+
+@router.post("/api/framework/sync/sec")
+def sync_sec(request: Request):
+    c = _ctx(request)
+    c.need("write")
+    try:
+        text = sec_feed.fetch_feed()
+    except sec_feed.SecNotConfigured as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # network or SEC refusal: report, do not store anything
+        raise HTTPException(502, "The SEC feed could not be read: %s" % e)
+    items = sec_feed.parse_feed(text)
+    new = 0
+    for it in items:
+        _, created = db.put(c.tid, "fw_signal", sec_feed.signal_from(it), dedup_key="sec:" + it["url"])
+        new += 1 if created else 0
+    return {"read": len(items), "new": new}
 
 
 @router.get("/api/framework/records/{kind}")
