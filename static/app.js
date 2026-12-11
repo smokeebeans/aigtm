@@ -146,7 +146,7 @@ function summarize(r) {
 // Sidebar follows the two flows: 02 Fund & custody signals and 03 Personalized relationship activation.
 // Other pages stay reachable by direct link; they are only hidden from the menu.
 const NAV = [
-  ["Overview", [["dashboard", "Dashboard", "◎"], ["framework", "Kotak framework", "◈"]]],
+  ["Overview", [["dashboard", "Dashboard", "◎"], ["framework", "AIGTM dashboard", "◈"]]],
   ["Fund formation", [["formation", "New fund formations", "◆"]]],
   ["02 · Fund & custody signals", [["signals", "Spot fund signals", 1], ["opportunities", "Verify opportunities", 2],
     ["accounts", "Enrich fund profiles", 3], ["approvals", "Route to RMs", 4]]],
@@ -1229,97 +1229,29 @@ PAGES.tracker = async () => {
 };
 AFTER.tracker = () => { const v = document.getElementById("ft_v"); if (v) v.onchange = (e) => { S.filters.tracker.view = e.target.value; render(); }; document.getElementById("ft_s").onchange = (e) => { S.filters.tracker.st = e.target.value; render(); }; };
 
-// ---------- AIGTM Kotak framework: six modules, approval gates and recorded work
-const FW_GATES = {
-  kotak_written_policy: "Written Kotak policy (Tab 2)", kotak_paid_source: "Paid source approval (Tab 3)",
-  kotak_target_list: "Target list approval (Tab 4)", kotak_exec_list: "Executive list approval (Tab 5)",
-  kotak_activation: "Activation (Tabs 3 and 6)",
-};
-const FW_STATE = { live: ["ok", "Live"], locked: ["warn", "Locked"], future: ["", "Future"] };
-const fwTable = (cols, rows, empty) => rows.length
-  ? `<table><tr>${cols.map((c) => `<th>${c}</th>`).join("")}</tr>${rows.join("")}</table>`
-  : `<p class="muted">${empty}</p>`;
-
-const fwFlowHtml = (flow) => {
+// ---------- AIGTM dashboard: the Kotak framework sheet, same tabs and order as the sheet
+const fwList = (items) => items.map((x) => `<div>${esc(x)}</div>`).join("");
+PAGES.framework = async () => {
+  const flow = await api("/static/framework_flow.json");
   const summary = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Executive summary</h2>
-    <table><tr><th>Tab</th><th>Module</th><th>Aim</th><th>Outcome</th><th>Measured by</th></tr>
-    ${flow.executive_summary.map((r) => `<tr><td>${esc(r.tab)}</td><td><b>${esc(r.module)}</b></td><td class="small">${esc(r.aim)}</td><td class="small">${esc(r.outcome)}</td><td class="small">${esc(r.measured_by)}</td></tr>`).join("")}</table></div>`;
-  const tabs = flow.tabs.map((t) => `<details class="card" style="margin-bottom:10px"><summary><b>Tab ${esc(t.number)} · ${esc(t.name)}</b></summary>
+    <table><tr><th>Tab</th><th>Intelligence module</th><th>Aim / business objective</th><th>Outcome: how we achieve it</th><th>Measured by</th><th>Detailed comments / key dependencies</th></tr>
+    ${flow.executive_summary.map((r) => `<tr><td>${esc(r.tab)}</td><td><b>${esc(r.module)}</b></td><td class="small">${esc(r.aim)}</td><td class="small">${esc(r.outcome)}</td><td class="small">${esc(r.measured_by)}</td><td class="small" style="white-space:pre-line">${esc(r.comments)}</td></tr>`).join("")}</table></div>`;
+  const tabs = flow.tabs.map((t) => `<div class="card" style="margin-bottom:12px">
+    <h2>Tab ${esc(t.number)} · ${esc(t.name)}</h2>
     <p class="small"><b>Aim.</b> ${esc(t.aim)}</p>
     <p class="small"><b>Outcome.</b> ${esc(t.outcome)}</p>
-    <div class="tablewrap"><table><tr><th>Point</th><th>Workstream</th><th>Activities</th><th>Expected output</th></tr>
-      ${t.workstreams.map((w) => `<tr><td>${esc(w.point)}</td><td><b>${esc(w.heading)}</b></td><td class="small">${w.activities.map((a) => `<div>${esc(a)}</div>`).join("")}</td><td class="small">${esc(w.output)}</td></tr>`).join("")}</table></div>
-    <p class="small"><b>Sources.</b> ${t.sources.map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>`).join(" · ")}</p>
-    ${t.actions.length ? `<div class="small"><b>Actions and approvals.</b>${t.actions.map((a) => `<p>${esc(a)}</p>`).join("")}</div>` : ""}
-    <p class="small faint"><b>Evidence to capture.</b> ${esc(flow.evidence_requirement)} (${t.evidence.map(esc).join(", ")})</p>
-  </details>`).join("");
-  return `<h2 style="margin:18px 0 8px">Flow and intelligence from the Kotak framework sheet</h2>
-    <p class="small muted">Copied from the AIGTM_Kotak_Framework sheet on 10 Dec 2026. Each tab lists its workstreams in order.</p>${summary}${tabs}`;
-};
-
-PAGES.framework = async () => {
-  const [mods, flow, funds, execs, deals, emerg, appr] = await Promise.all([
-    api("/api/framework/modules"),
-    api("/static/framework_flow.json"),
-    api("/api/framework/records/fw_fund?limit=200"),
-    api("/api/framework/records/fw_exec?limit=200"),
-    api("/api/framework/records/fw_deal?limit=200"),
-    api("/api/framework/records/fw_emerging?limit=200"),
-    api("/api/framework/records/fw_approval?limit=200"),
-  ]);
-  const cards = mods.modules.map((m) => {
-    const [cls, label] = FW_STATE[m.state] || ["", m.state];
-    const gateOk = !m.gate || m.gate_recorded;
-    return `<div class="card"><div class="row"><span class="faint">Tab ${m.number}</span></div>
-      <h3 style="margin:6px 0">${esc(m.name)}</h3>
-      <div class="small">${m.gate ? `Gate: ${esc(FW_GATES[m.gate] || m.gate)} ${gateOk ? P("ok", "recorded") : P("warn", "not recorded")}` : "No approval gate"}</div>
-      <div class="small faint" style="margin-top:6px">${m.view_allowed ? "Open for work" : esc(m.note)}</div></div>`;
-  }).join("");
-  const approvals = fwTable(["Gate", "Evidence", "Note", "Recorded by"], appr.items.map((a) =>
-    `<tr><td>${esc(FW_GATES[a.gate] || a.gate)}</td><td>${esc(a.evidence)}</td><td class="small">${esc(a.note || "")}</td><td class="small">${esc(a.recorded_by || "")}</td></tr>`),
-    "No Kotak approvals recorded yet.");
-  const fundRows = funds.items.slice(0, 15).map((f) => `<tr><td><b>${esc(f.name)}</b><div class="small faint">${esc(f.jurisdiction || "")}</div></td>
-    <td class="small">${esc(f.pipeline || "—")}</td><td class="small">${esc(f.priority || "—")}</td><td class="small">${esc(f.india_exposure || "Unknown")}</td>
-    <td>${f.verification_status === "verified" ? P("ok", "Verified") : P("", "Unverified")}</td><td class="small">${esc(f.rm_owner || "—")}</td></tr>`);
-  const execRows = execs.items.slice(0, 15).map((e) => `<tr><td><b>${esc(e.name)}</b><div class="small faint">${esc(e.fund || "")}</div></td>
-    <td class="small">${esc(e.movement_type || "")}</td><td class="small">${esc(e.previous_designation || "—")} → ${esc(e.new_designation || "—")}</td>
-    <td class="small">${esc(e.announcement_date || e.effective_date || "")}</td><td class="small">${esc(e.rm_owner || "—")}</td></tr>`);
-  const dealRows = deals.items.slice(0, 15).map((d) => `<tr><td><b>${esc(d.security)}</b><div class="small faint">${esc(d.exchange || "")} · ${esc(d.deal_type || "")}</div></td>
-    <td class="small">${esc(d.buyer || "—")} / ${esc(d.seller || "—")}</td><td class="small">${esc(d.transaction_date || "")}</td>
-    <td class="small">${esc(d.rm_owner || "—")}</td><td class="small"><a href="${esc(d.disclosure_url)}" target="_blank" rel="noopener">Disclosure</a></td></tr>`);
-  const emergRows = emerg.items.slice(0, 15).map((e) => `<tr><td><b>${esc(e.name)}</b></td><td>${e.status === "Launched" ? P("ok", "Launched") : P("warn", "Emerging")}</td>
-    <td class="small">${esc(e.jurisdiction || "")}</td><td class="small">${esc(e.rm_owner || "—")}</td></tr>`);
-  const form = can("approve") ? `<div class="card" style="margin-bottom:12px"><h2>Record a Kotak approval</h2>
-    <p class="small muted">Record only after Kotak has approved in writing. Enter the written reference (email or letter ID).</p>
-    <div class="row" style="gap:8px;flex-wrap:wrap">
-      <select id="fw_gate" style="width:auto">${Object.entries(FW_GATES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
-      <input id="fw_ev" placeholder="Written approval reference" style="width:260px">
-      <input id="fw_note" placeholder="Note (optional)" style="width:200px">
-      <button class="btn primary" id="fw_add">Record approval</button></div></div>` : "";
-  return head("Kotak framework", "The six intelligence modules, their approval gates and the work recorded so far.", "") +
-    `<div class="grid g3" style="margin-bottom:12px">${cards}</div>` + form + fwFlowHtml(flow) +
-    `<div class="grid g4" style="margin-bottom:12px">
-      <div class="card kpi"><div class="l">Funds</div><div class="v">${funds.items.length}</div><div class="small faint">${funds.items.filter((f) => f.verification_status === "verified").length} verified</div></div>
-      <div class="card kpi"><div class="l">Movement alerts</div><div class="v">${execs.items.length}</div></div>
-      <div class="card kpi"><div class="l">Deal signals</div><div class="v">${deals.items.length}</div></div>
-      <div class="card kpi"><div class="l">Emerging India funds</div><div class="v">${emerg.items.length}</div><div class="small faint">${emerg.items.filter((e) => e.status === "Launched").length} launched</div></div></div>
-    <div class="card tablewrap" style="margin-bottom:12px"><h2>Funds (Tabs 1 and 4)</h2>${fwTable(["Fund", "Pipeline", "Priority", "India exposure", "Verification", "RM owner"], fundRows, "No funds recorded yet.")}</div>
-    <div class="card tablewrap" style="margin-bottom:12px"><h2>Senior movements (Tab 5)</h2>${fwTable(["Executive", "Movement", "Designation", "Date", "RM owner"], execRows, "No movement alerts recorded yet.")}</div>
-    <div class="card tablewrap" style="margin-bottom:12px"><h2>Bulk and block deal signals (Tab 6)</h2>${fwTable(["Security", "Buyer / seller", "Date", "RM owner", "Source"], dealRows, "No deal signals recorded yet.")}</div>
-    <div class="card tablewrap" style="margin-bottom:12px"><h2>Emerging India funds (Tab 3)</h2>${fwTable(["Fund", "Status", "Jurisdiction", "RM owner"], emergRows, "No emerging funds recorded yet.")}</div>
-    <div class="card tablewrap"><h2>Approvals recorded</h2>${approvals}</div>`;
-};
-AFTER.framework = () => {
-  const b = document.getElementById("fw_add");
-  if (!b) return;
-  b.onclick = () => guard(async () => {
-    const evidence = document.getElementById("fw_ev").value.trim();
-    if (!evidence) throw new Error("Enter the written approval reference");
-    await post("/api/framework/approvals", { gate: document.getElementById("fw_gate").value, evidence,
-      note: document.getElementById("fw_note").value.trim() });
-    toast("Approval recorded");
-    render();
-  });
+    <h3 style="margin:14px 0 6px">Detailed implementation workstreams</h3>
+    <div class="tablewrap"><table><tr><th>Point</th><th>Workstream / heading</th><th>Description / activities</th><th>Expected output</th></tr>
+      ${t.workstreams.map((w) => `<tr><td>${esc(w.point)}</td><td><b>${esc(w.heading)}</b></td><td class="small">${fwList(w.activities)}</td><td class="small">${esc(w.output)}</td></tr>`).join("")}</table></div>
+    <h3 style="margin:14px 0 6px">Platform and source links</h3>
+    <div class="tablewrap"><table><tr><th>Platform / source</th><th>Direct URL</th><th>Purpose / use</th></tr>
+      ${t.sources.map((s) => `<tr><td><b>${esc(s.name)}</b></td><td class="small"><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url)}</a></td><td class="small">${esc(s.purpose)}</td></tr>`).join("")}</table></div>
+    ${t.actions.length ? `<h3 style="margin:14px 0 6px">Actions, approvals and implementation notes</h3><div class="small">${t.actions.map((a) => `<p style="white-space:pre-line">${esc(a)}</p>`).join("")}</div>` : ""}
+    <h3 style="margin:14px 0 6px">Screenshot and evidence tracking</h3>
+    <p class="small">${esc(flow.evidence_requirement)}</p>
+    <div class="small">${t.evidence.map((e, i) => `<div>SS-${esc(t.number)}-${String(i + 1).padStart(2, "0")} · ${esc(e)}</div>`).join("")}</div>
+  </div>`).join("");
+  return head("AIGTM dashboard", flow.subtitle, "") + summary + tabs;
 };
 
 // ---------- Module 12: governance
