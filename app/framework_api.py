@@ -10,13 +10,14 @@ Routes:
   POST /api/framework/deals                add a verified exchange deal signal (Tab 6, after activation)
   POST /api/framework/emerging             add an emerging India fund (Tab 3, after activation)
   POST /api/framework/sync/sec             read the SEC Form D feed and store new fund notices (Tab 1)
+  POST /api/framework/sync/cbi             snapshot the Central Bank of Ireland fund registers (Tab 1)
   GET  /api/framework/records/{kind}       list records of one framework kind
 """
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from . import auth, db
 from . import framework as F
-from . import sec_feed
+from . import cbi_register, sec_feed
 
 router = APIRouter()
 
@@ -171,6 +172,27 @@ def sync_sec(request: Request):
         _, created = db.put(c.tid, "fw_signal", sec_feed.signal_from(it), dedup_key="sec:" + it["url"])
         new += 1 if created else 0
     return {"read": len(items), "new": new}
+
+
+@router.post("/api/framework/sync/cbi")
+def sync_cbi(request: Request):
+    c = _ctx(request)
+    c.need("write")
+    try:
+        recs = cbi_register.run_snapshot()
+    except cbi_register.RegisterError as e:
+        raise HTTPException(502, str(e))
+    stored = new = 0
+    errors = []
+    for r in recs:
+        if r.get("error"):
+            errors.append(r["error"])
+            continue
+        stored += 1
+        _, created = db.put(c.tid, "fw_signal", r,
+                            dedup_key="cbi:%s:%s:%s" % (r["ctl"], r["as_at"], r["file_sha256"][:16]))
+        new += 1 if created else 0
+    return {"registers": stored, "new": new, "errors": errors}
 
 
 @router.get("/api/framework/records/{kind}")

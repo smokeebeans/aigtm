@@ -1235,7 +1235,9 @@ const fwTable = (cols, rows, empty) => rows.length
 const fwList = (items) => items.map((x) => `<div>${esc(x)}</div>`).join("");
 
 // Live counts for each Tab 1 point, from records already stored in the app
-const tab1Live = (funds, sigs) => {
+const tab1Live = (funds, allSigs) => {
+  const sigs = allSigs.filter((x) => x.kind_label === "Form D fund offering notice");
+  const regs = allSigs.filter((x) => x.kind_label === "Central Bank of Ireland register snapshot");
   const india = funds.filter((f) => /india/i.test(f.jurisdiction || ""));
   const verified = funds.filter((f) => f.verification_status === "verified").length;
   const prio = funds.filter((f) => f.priority).length;
@@ -1247,7 +1249,8 @@ const tab1Live = (funds, sigs) => {
     "1.5": `${verified} of ${funds.length} fund record${funds.length === 1 ? "" : "s"} verified`,
     "1.6": `${prio} fund${prio === 1 ? "" : "s"} with a priority set`,
     "1.7": `${rm} fund${rm === 1 ? "" : "s"} with a named RM owner`,
-    "1.9": `${funds.length} funds, ${sigs.length} SEC notices stored`,
+    "1.3": `${regs.length} Central Bank of Ireland register snapshot${regs.length === 1 ? "" : "s"} stored`,
+    "1.9": `${funds.length} funds, ${sigs.length} SEC notices, ${regs.length} register snapshots stored`,
   };
 };
 
@@ -1330,6 +1333,13 @@ PAGES.framework = async () => {
     <td class="small">${esc(d.rm_owner || "—")}</td><td class="small"><a href="${esc(d.disclosure_url)}" target="_blank" rel="noopener">Disclosure</a></td></tr>`);
   const emergRows = emerg.items.slice(0, 15).map((e) => `<tr><td><b>${esc(e.name)}</b></td><td>${e.status === "Launched" ? P("ok", "Launched") : P("warn", "Emerging")}</td>
     <td class="small">${esc(e.jurisdiction || "")}</td><td class="small">${esc(e.rm_owner || "—")}</td></tr>`);
+  const cbiRows = sig.items.filter((x) => x.kind_label === "Central Bank of Ireland register snapshot").slice(0, 20).map((x) => `<tr><td><b>${esc(x.name)}</b></td>
+    <td class="small">As at ${esc(x.as_at || "not stated")}</td><td class="small">${esc(String(x.file_bytes || 0))} bytes, checked ${esc(x.fetched_on || "")}</td>
+    <td class="small"><a href="${esc(x.source_url)}" target="_blank" rel="noopener">Central Bank downloads</a></td></tr>`);
+  const cbiCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Central Bank of Ireland fund registers</h2>
+    <p class="small muted">Dated snapshots of the fund registers. Names inside each register are not read yet, so no fund records are created from them.</p>
+    <div class="row" style="gap:8px;align-items:center"><button class="btn primary" id="fw_cbi_sync">Check Central Bank registers now</button><span class="small faint" id="fw_cbi_msg"></span></div>
+    ${fwTable(["Register", "Date stated", "File", "Source"], cbiRows, "No snapshots stored yet. Press the button to check.")}</div>`;
   const fundsCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Funds recorded</h2>${fwTable(["Fund", "Pipeline", "Priority", "India exposure", "Verification", "RM owner"], fundRows, "No funds recorded yet.")}</div>`;
   const execCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Senior movements recorded</h2>${fwTable(["Executive", "Movement", "Designation", "Date", "RM owner"], execRows, "No movement alerts recorded yet.")}</div>`;
   const dealCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Bulk and block deal signals recorded</h2>${fwTable(["Security", "Buyer / seller", "Date", "RM owner", "Source"], dealRows, "No deal signals recorded yet.")}</div>`;
@@ -1341,7 +1351,7 @@ PAGES.framework = async () => {
       <input id="fw_ev" placeholder="Written approval reference" style="width:260px">
       <input id="fw_note" placeholder="Note (optional)" style="width:200px">
       <button class="btn primary" id="fw_add">Record approval</button></div></div>` : "";
-  const secRows = sig.items.slice(0, 40).map((x) => `<tr><td><b>${esc(x.name)}</b><div class="small faint">CIK ${esc(x.cik || "")}</div></td>
+  const secRows = sig.items.filter((x) => x.kind_label === "Form D fund offering notice").slice(0, 40).map((x) => `<tr><td><b>${esc(x.name)}</b><div class="small faint">CIK ${esc(x.cik || "")}</div></td>
     <td class="small">${esc(x.filed_on || "")}</td><td>${P("", "Unverified")}</td>
     <td class="small"><a href="${esc(x.source_url)}" target="_blank" rel="noopener">SEC filing</a></td></tr>`);
   const secCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>New fund notices from SEC EDGAR (Form D)</h2>
@@ -1356,12 +1366,18 @@ PAGES.framework = async () => {
   const sourcesHtml = one.number === 1 ? tab1SourcesHtml(await api("/static/tab1_sources.json"), tab1Live(funds.items, sig.items)) : "";
   // Records shown with each module: Tab 1 and Tab 4 funds, Tab 3 emerging funds, Tab 5 movements, Tab 6 deals.
   const records = {
-    1: [secCard, fundsCard], 2: [], 3: [emergCard], 4: [fundsCard], 5: [execCard], 6: [dealCard],
+    1: [secCard, cbiCard, fundsCard], 2: [], 3: [emergCard], 4: [fundsCard], 5: [execCard], 6: [dealCard],
   }[one.number] || [];
   return head("AIGTM dashboard", one.name, "") + tabHtml(one) + sourcesHtml +
     `<h2 style="margin:18px 0 8px">Recorded work</h2>` + form + records.join("") + approvalsCard;
 };
 AFTER.framework = () => {
+  const cbi = document.getElementById("fw_cbi_sync");
+  if (cbi) cbi.onclick = () => guard(async () => {
+    const r = await post("/api/framework/sync/cbi", {});
+    toast(`Central Bank: ${r.registers} registers read, ${r.new} new snapshots`);
+    render();
+  });
   const sync = document.getElementById("fw_sec_sync");
   if (sync) sync.onclick = () => guard(async () => {
     const r = await post("/api/framework/sync/sec", {});
