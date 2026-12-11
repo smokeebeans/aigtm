@@ -146,7 +146,10 @@ function summarize(r) {
 // Sidebar follows the two flows: 02 Fund & custody signals and 03 Personalized relationship activation.
 // Other pages stay reachable by direct link; they are only hidden from the menu.
 const NAV = [
-  ["", [["framework", "AIGTM dashboard", "◈"]]],
+  ["AIGTM dashboard", [["framework", "Summary", "◎"], ["framework/1", "New Global Fund & India Custody", 1],
+    ["framework/2", "Client Nurture & Relationships", 2], ["framework/3", "India Trust & Fund Formation", 3],
+    ["framework/4", "Broad Reach: 500–1,000 Funds", 4], ["framework/5", "Senior Movement Intelligence", 5],
+    ["framework/6", "Bulk & Block Deal Intelligence", 6]]],
 ];
 
 window.addEventListener("hashchange", route);
@@ -206,7 +209,7 @@ async function render() {
   if (!S.me) return renderAuth();
   if (!S.me.tenant) return renderNoWorkspace();
   if (!root.querySelector(".app")) {
-    root.innerHTML = `<div class="app"><aside class="side" id="side"></aside><div class="main"><div class="top" id="top"></div><div class="content" id="page"></div></div></div>`;
+    root.innerHTML = `<div class="app"><aside class="side dark" id="side"></aside><div class="main"><div class="top" id="top"></div><div class="content" id="page"></div></div></div>`;
   }
   if (S.country === null || S.countriesFor !== S.me.tenant.id || Date.now() - (S.countriesAt || 0) > 60000) await loadCountries();
   renderSide(); renderTop();
@@ -225,6 +228,7 @@ async function render() {
 function renderSide() {
   const side = document.getElementById("side");
   side.innerHTML = `<a class="brand" href="#/dashboard" style="text-decoration:none"><img class="wordmark" src="/static/evolvworks-logo.png" alt="EvolvWorks"><span class="product">AI GTM Platform</span></a>` +
+    `<div class="brand"><img src="/static/evolvworks-logo.png" alt="EvolvWorks"><div><b>AIGTM</b><span>Intelligence</span></div></div>` +
     NAV.map(([g, items]) => `<div class="nav-group">${g}</div><nav class="nav">` + items.map(([k, label, n]) =>
       `<a href="#/${k}" class="${(k.includes("/") ? (S.page + "/" + S.arg) === k : S.page === k || (k === "accounts" && S.page === "account")) ? "on" : ""}"><span class="num">${n}</span>${label}</a>`).join("") + "</nav>").join("") +
     `<div class="nav-group">Account</div><div class="small muted" style="padding:0 8px"><b style="color:var(--text)">${esc(S.me.user.name || "")}</b><br>${esc(S.me.user.email)}<br>Role: <b>${esc(S.me.tenant.role)}</b> · <a href="#" data-act="profile">Edit profile</a><br><a href="#/governance">⚙ Settings &amp; governance</a></div>
@@ -1329,17 +1333,15 @@ PAGES.framework = async () => {
     ${fwTable(["Fund", "Filed", "Verification", "Source"], secRows, "No notices stored yet. Press the button to check the feed.")}</div>`;
   const approvalsCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Kotak approvals recorded</h2>${approvals}</div>`;
 
-  const tabBar = `<div class="tabs">${[["", "Summary"]].concat(flow.tabs.map((t) => [String(t.number), t.name])).map(([k, l]) =>
-    `<a href="#/framework${k ? "/" + k : ""}" class="${(S.arg || "") === k ? "on" : ""}">${esc(l)}</a>`).join("")}</div>`;
   if (!one) {
-    return head("AIGTM dashboard", flow.subtitle, "") + tabBar + summary;
+    return head("AIGTM dashboard", flow.subtitle, "") + summary;
   }
   const sourcesHtml = one.number === 1 ? tab1SourcesHtml(await api("/static/tab1_sources.json")) : "";
   // Records shown with each module: Tab 1 and Tab 4 funds, Tab 3 emerging funds, Tab 5 movements, Tab 6 deals.
   const records = {
     1: [secCard, fundsCard], 2: [], 3: [emergCard], 4: [fundsCard], 5: [execCard], 6: [dealCard],
   }[one.number] || [];
-  return head("AIGTM dashboard", one.name, "") + tabBar + tabHtml(one) + sourcesHtml +
+  return head("AIGTM dashboard", one.name, "") + tabHtml(one) + sourcesHtml +
     `<h2 style="margin:18px 0 8px">Recorded work</h2>` + form + records.join("") + approvalsCard;
 };
 AFTER.framework = () => {
