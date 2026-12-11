@@ -1234,56 +1234,31 @@ const fwTable = (cols, rows, empty) => rows.length
   : `<p class="muted">${empty}</p>`;
 const fwList = (items) => items.map((x) => `<div>${esc(x)}</div>`).join("");
 
-// Live counts for each Tab 1 point, from records already stored in the app
-const tab1Live = (funds, allSigs) => {
+// Tab 1 results: built only from stored signal and fund records. No sheet text is shown.
+const tab1Results = (funds, allSigs) => {
   const sigs = allSigs.filter((x) => x.kind_label === "Form D fund offering notice");
   const regs = allSigs.filter((x) => x.kind_label === "Central Bank of Ireland register snapshot");
   const india = funds.filter((f) => /india/i.test(f.jurisdiction || ""));
   const verified = funds.filter((f) => f.verification_status === "verified").length;
-  const prio = funds.filter((f) => f.priority).length;
-  const rm = funds.filter((f) => f.rm_owner).length;
-  const custody = funds.filter((f) => f.pipeline === "india_custody").length;
-  return {
-    "1.1": `${sigs.length} fund notice${sigs.length === 1 ? "" : "s"} from SEC EDGAR, all unverified until checked`,
-    "1.2": `${india.length} Indian fund record${india.length === 1 ? "" : "s"}; ${custody} in the custody pipeline`,
-    "1.5": `${verified} of ${funds.length} fund record${funds.length === 1 ? "" : "s"} verified`,
-    "1.6": `${prio} fund${prio === 1 ? "" : "s"} with a priority set`,
-    "1.7": `${rm} fund${rm === 1 ? "" : "s"} with a named RM owner`,
-    "1.3": `${regs.length} Central Bank of Ireland register snapshot${regs.length === 1 ? "" : "s"} stored`,
-    "1.9": `${funds.length} funds, ${sigs.length} SEC notices, ${regs.length} register snapshots stored`,
-  };
-};
-
-// Tab 1: one panel per workstream point, with its signals, sources and research (data in static/tab1_sources.json)
-const tab1SourcesHtml = (d, live) => {
-  const src = (x) => `<div class="small"><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>
-    <span class="faint">${x.checked ? "· checked on the site" : "· from a search summary, check before use"}</span></div>`;
-  const signal = (x) => `<div class="card" style="margin:6px 0;padding:10px 12px">
-    <div class="small faint">${esc(x.date || "")} · ${esc(x.source || "")}</div>
-    <div><b>${esc(x.title)}</b></div>
-    ${x.detail ? `<div class="small">${esc(x.detail)}</div>` : ""}
-    ${x.url ? `<div class="small"><a href="${esc(x.url)}" target="_blank" rel="noopener">Open source</a></div>` : ""}</div>`;
-  const panels = d.points.map((p) => `<div class="card" style="margin-bottom:12px">
-    <div class="row"><span class="faint">Point ${esc(p.point)}</span></div>
-    <h3 style="margin:4px 0 8px">${esc(p.heading)}</h3>
-    <div class="small" style="margin:6px 0 10px"><b>Live:</b> ${esc((live && live[p.point]) || "Nothing stored yet")}</div>
-    <div class="grid g2">
-      <div>
-        <div class="small faint" style="margin-bottom:4px">Watching for</div>
-        <div class="small">${fwList(p.signals)}</div>
-        <div class="small faint" style="margin:12px 0 4px">Sources</div>
-        ${p.sources.length ? p.sources.map(src).join("") : `<div class="small faint">No source assigned yet</div>`}
-      </div>
-      <div>
-        <div class="small faint" style="margin-bottom:4px">Signals</div>
-        ${p.signals_found && p.signals_found.length ? p.signals_found.map(signal).join("") : `<div class="small faint">No signals logged yet.</div>`}
-      </div>
-    </div>
-    ${p.note ? `<div class="small" style="margin-top:10px"><b>Research so far.</b> ${esc(p.note)}</div>` : ""}
-  </div>`).join("");
-  return `<h2 style="margin:22px 0 8px">Research and signals by point</h2>
-    <p class="small muted">${esc(d.intro)}</p>${panels}
-    <div class="card"><h3 style="margin:0 0 6px">Not checked yet</h3><div class="small">${fwList(d.not_checked)}</div></div>`;
+  const stat = (n, label) => `<div class="card" style="padding:12px 16px;min-width:150px"><div style="font-size:22px;font-weight:700">${n}</div><div class="small muted">${label}</div></div>`;
+  const strip = `<div class="row" style="gap:10px;flex-wrap:wrap;margin-bottom:12px">
+    ${stat(sigs.length, "SEC fund notices")}${stat(regs.length, "Central Bank register snapshots")}
+    ${stat(india.length, "Indian fund records")}${stat(verified + " / " + funds.length, "Funds verified")}</div>`;
+  const signalRows = [...sigs.map((x) => ({ x, type: "SEC Form D notice", date: x.filed_on || "", link: x.source_url, status: "Unverified", next: "Check filing and RM fit" })),
+    ...regs.map((x) => ({ x, type: "Central Bank register", date: x.as_at || x.fetched_on || "", link: x.source_url, status: "Unverified", next: "Read register for fund names" }))]
+    .sort((a, b) => (b.date || "").localeCompare(a.date || ""))
+    .slice(0, 60).map((r) => `<tr><td><b>${esc(r.x.name)}</b>${r.x.cik ? `<div class="small faint">CIK ${esc(r.x.cik)}</div>` : ""}</td>
+      <td class="small">${esc(r.type)}</td><td class="small">${esc(r.date || "—")}</td>
+      <td>${P("", r.status)}</td><td class="small">${esc(r.next)}</td>
+      <td class="small"><a href="${esc(r.link)}" target="_blank" rel="noopener">Source</a></td></tr>`);
+  const signals = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Signals with sources</h2>
+    <p class="small muted">Every row links to its source. Items stay unverified until checked against the source.</p>
+    <div class="row" style="gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+      <button class="btn primary" id="fw_sec_sync">Check SEC feed now</button>
+      <button class="btn" id="fw_cbi_sync">Check Central Bank registers now</button>
+      <span class="small faint" id="fw_sec_msg"></span></div>
+    ${fwTable(["Fund or register", "Signal", "Date", "Status", "Next action", "Source"], signalRows, "No signals stored yet. Press a check button to collect them.")}</div>`;
+  return strip + signals;
 };
 
 PAGES.framework = async () => {
@@ -1333,13 +1308,6 @@ PAGES.framework = async () => {
     <td class="small">${esc(d.rm_owner || "—")}</td><td class="small"><a href="${esc(d.disclosure_url)}" target="_blank" rel="noopener">Disclosure</a></td></tr>`);
   const emergRows = emerg.items.slice(0, 15).map((e) => `<tr><td><b>${esc(e.name)}</b></td><td>${e.status === "Launched" ? P("ok", "Launched") : P("warn", "Emerging")}</td>
     <td class="small">${esc(e.jurisdiction || "")}</td><td class="small">${esc(e.rm_owner || "—")}</td></tr>`);
-  const cbiRows = sig.items.filter((x) => x.kind_label === "Central Bank of Ireland register snapshot").slice(0, 20).map((x) => `<tr><td><b>${esc(x.name)}</b></td>
-    <td class="small">As at ${esc(x.as_at || "not stated")}</td><td class="small">${esc(String(x.file_bytes || 0))} bytes, checked ${esc(x.fetched_on || "")}</td>
-    <td class="small"><a href="${esc(x.source_url)}" target="_blank" rel="noopener">Central Bank downloads</a></td></tr>`);
-  const cbiCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Central Bank of Ireland fund registers</h2>
-    <p class="small muted">Dated snapshots of the fund registers. Names inside each register are not read yet, so no fund records are created from them.</p>
-    <div class="row" style="gap:8px;align-items:center"><button class="btn primary" id="fw_cbi_sync">Check Central Bank registers now</button><span class="small faint" id="fw_cbi_msg"></span></div>
-    ${fwTable(["Register", "Date stated", "File", "Source"], cbiRows, "No snapshots stored yet. Press the button to check.")}</div>`;
   const fundsCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Funds recorded</h2>${fwTable(["Fund", "Pipeline", "Priority", "India exposure", "Verification", "RM owner"], fundRows, "No funds recorded yet.")}</div>`;
   const execCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Senior movements recorded</h2>${fwTable(["Executive", "Movement", "Designation", "Date", "RM owner"], execRows, "No movement alerts recorded yet.")}</div>`;
   const dealCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Bulk and block deal signals recorded</h2>${fwTable(["Security", "Buyer / seller", "Date", "RM owner", "Source"], dealRows, "No deal signals recorded yet.")}</div>`;
@@ -1351,22 +1319,19 @@ PAGES.framework = async () => {
       <input id="fw_ev" placeholder="Written approval reference" style="width:260px">
       <input id="fw_note" placeholder="Note (optional)" style="width:200px">
       <button class="btn primary" id="fw_add">Record approval</button></div></div>` : "";
-  const secRows = sig.items.filter((x) => x.kind_label === "Form D fund offering notice").slice(0, 40).map((x) => `<tr><td><b>${esc(x.name)}</b><div class="small faint">CIK ${esc(x.cik || "")}</div></td>
-    <td class="small">${esc(x.filed_on || "")}</td><td>${P("", "Unverified")}</td>
-    <td class="small"><a href="${esc(x.source_url)}" target="_blank" rel="noopener">SEC filing</a></td></tr>`);
-  const secCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>New fund notices from SEC EDGAR (Form D)</h2>
-    <p class="small muted">Notices are unverified until checked against the filing. The check reads the SEC feed when you press the button.</p>
-    <div class="row" style="gap:8px;align-items:center"><button class="btn primary" id="fw_sec_sync">Check SEC feed now</button><span class="small faint" id="fw_sec_msg"></span></div>
-    ${fwTable(["Fund", "Filed", "Verification", "Source"], secRows, "No notices stored yet. Press the button to check the feed.")}</div>`;
   const approvalsCard = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Kotak approvals recorded</h2>${approvals}</div>`;
 
   if (!one) {
     return head("AIGTM dashboard", flow.subtitle, "") + summary;
   }
-  const sourcesHtml = one.number === 1 ? tab1SourcesHtml(await api("/static/tab1_sources.json"), tab1Live(funds.items, sig.items)) : "";
+  if (one.number === 1) {
+    return head("AIGTM dashboard", one.name, "") + tab1Results(funds.items, sig.items) +
+      `<h2 style="margin:18px 0 8px">Recorded work</h2>` + form + fundsCard + approvalsCard;
+  }
+  const sourcesHtml = "";
   // Records shown with each module: Tab 1 and Tab 4 funds, Tab 3 emerging funds, Tab 5 movements, Tab 6 deals.
   const records = {
-    1: [secCard, cbiCard, fundsCard], 2: [], 3: [emergCard], 4: [fundsCard], 5: [execCard], 6: [dealCard],
+    2: [], 3: [emergCard], 4: [fundsCard], 5: [execCard], 6: [dealCard],
   }[one.number] || [];
   return head("AIGTM dashboard", one.name, "") + tabHtml(one) + sourcesHtml +
     `<h2 style="margin:18px 0 8px">Recorded work</h2>` + form + records.join("") + approvalsCard;
