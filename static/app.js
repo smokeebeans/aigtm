@@ -1229,10 +1229,26 @@ PAGES.tracker = async () => {
 };
 AFTER.tracker = () => { const v = document.getElementById("ft_v"); if (v) v.onchange = (e) => { S.filters.tracker.view = e.target.value; render(); }; document.getElementById("ft_s").onchange = (e) => { S.filters.tracker.st = e.target.value; render(); }; };
 
-// ---------- AIGTM dashboard: the Kotak framework sheet, same tabs and order as the sheet
+// ---------- AIGTM dashboard: the Kotak framework sheet (same tabs and order), plus recorded work
+const FW_GATES = {
+  kotak_written_policy: "Written Kotak policy (Tab 2)", kotak_paid_source: "Paid source approval (Tab 3)",
+  kotak_target_list: "Target list approval (Tab 4)", kotak_exec_list: "Executive list approval (Tab 5)",
+  kotak_activation: "Activation (Tabs 3 and 6)",
+};
+const fwTable = (cols, rows, empty) => rows.length
+  ? `<table><tr>${cols.map((c) => `<th>${c}</th>`).join("")}</tr>${rows.join("")}</table>`
+  : `<p class="muted">${empty}</p>`;
 const fwList = (items) => items.map((x) => `<div>${esc(x)}</div>`).join("");
+
 PAGES.framework = async () => {
-  const flow = await api("/static/framework_flow.json");
+  const [flow, funds, execs, deals, emerg, appr] = await Promise.all([
+    api("/static/framework_flow.json"),
+    api("/api/framework/records/fw_fund?limit=200"),
+    api("/api/framework/records/fw_exec?limit=200"),
+    api("/api/framework/records/fw_deal?limit=200"),
+    api("/api/framework/records/fw_emerging?limit=200"),
+    api("/api/framework/records/fw_approval?limit=200"),
+  ]);
   const summary = `<div class="card tablewrap" style="margin-bottom:12px"><h2>Executive summary</h2>
     <table><tr><th>Tab</th><th>Intelligence module</th><th>Aim / business objective</th><th>Outcome: how we achieve it</th><th>Measured by</th><th>Detailed comments / key dependencies</th></tr>
     ${flow.executive_summary.map((r) => `<tr><td>${esc(r.tab)}</td><td><b>${esc(r.module)}</b></td><td class="small">${esc(r.aim)}</td><td class="small">${esc(r.outcome)}</td><td class="small">${esc(r.measured_by)}</td><td class="small" style="white-space:pre-line">${esc(r.comments)}</td></tr>`).join("")}</table></div>`;
@@ -1251,7 +1267,52 @@ PAGES.framework = async () => {
     <p class="small">${esc(flow.evidence_requirement)}</p>
     <div class="small">${t.evidence.map((e, i) => `<div>SS-${esc(t.number)}-${String(i + 1).padStart(2, "0")} · ${esc(e)}</div>`).join("")}</div>
   </div>`).join("");
-  return head("AIGTM dashboard", flow.subtitle, "") + summary + tabs;
+
+  const approvals = fwTable(["Gate", "Evidence", "Note", "Recorded by"], appr.items.map((a) =>
+    `<tr><td>${esc(FW_GATES[a.gate] || a.gate)}</td><td>${esc(a.evidence)}</td><td class="small">${esc(a.note || "")}</td><td class="small">${esc(a.recorded_by || "")}</td></tr>`),
+    "No Kotak approvals recorded yet.");
+  const fundRows = funds.items.slice(0, 15).map((f) => `<tr><td><b>${esc(f.name)}</b><div class="small faint">${esc(f.jurisdiction || "")}</div></td>
+    <td class="small">${esc(f.pipeline || "—")}</td><td class="small">${esc(f.priority || "—")}</td><td class="small">${esc(f.india_exposure || "Unknown")}</td>
+    <td>${f.verification_status === "verified" ? P("ok", "Verified") : P("", "Unverified")}</td><td class="small">${esc(f.rm_owner || "—")}</td></tr>`);
+  const execRows = execs.items.slice(0, 15).map((e) => `<tr><td><b>${esc(e.name)}</b><div class="small faint">${esc(e.fund || "")}</div></td>
+    <td class="small">${esc(e.movement_type || "")}</td><td class="small">${esc(e.previous_designation || "—")} → ${esc(e.new_designation || "—")}</td>
+    <td class="small">${esc(e.announcement_date || e.effective_date || "")}</td><td class="small">${esc(e.rm_owner || "—")}</td></tr>`);
+  const dealRows = deals.items.slice(0, 15).map((d) => `<tr><td><b>${esc(d.security)}</b><div class="small faint">${esc(d.exchange || "")} · ${esc(d.deal_type || "")}</div></td>
+    <td class="small">${esc(d.buyer || "—")} / ${esc(d.seller || "—")}</td><td class="small">${esc(d.transaction_date || "")}</td>
+    <td class="small">${esc(d.rm_owner || "—")}</td><td class="small"><a href="${esc(d.disclosure_url)}" target="_blank" rel="noopener">Disclosure</a></td></tr>`);
+  const emergRows = emerg.items.slice(0, 15).map((e) => `<tr><td><b>${esc(e.name)}</b></td><td>${e.status === "Launched" ? P("ok", "Launched") : P("warn", "Emerging")}</td>
+    <td class="small">${esc(e.jurisdiction || "")}</td><td class="small">${esc(e.rm_owner || "—")}</td></tr>`);
+  const form = can("approve") ? `<div class="card" style="margin-bottom:12px"><h2>Record a Kotak approval</h2>
+    <p class="small muted">Record only after Kotak has approved in writing. Enter the written reference (email or letter ID).</p>
+    <div class="row" style="gap:8px;flex-wrap:wrap">
+      <select id="fw_gate" style="width:auto">${Object.entries(FW_GATES).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
+      <input id="fw_ev" placeholder="Written approval reference" style="width:260px">
+      <input id="fw_note" placeholder="Note (optional)" style="width:200px">
+      <button class="btn primary" id="fw_add">Record approval</button></div></div>` : "";
+  const kpis = `<div class="grid g4" style="margin-bottom:12px">
+      <div class="card kpi"><div class="l">Funds</div><div class="v">${funds.items.length}</div><div class="small faint">${funds.items.filter((f) => f.verification_status === "verified").length} verified</div></div>
+      <div class="card kpi"><div class="l">Movement alerts</div><div class="v">${execs.items.length}</div></div>
+      <div class="card kpi"><div class="l">Deal signals</div><div class="v">${deals.items.length}</div></div>
+      <div class="card kpi"><div class="l">Emerging India funds</div><div class="v">${emerg.items.length}</div><div class="small faint">${emerg.items.filter((e) => e.status === "Launched").length} launched</div></div></div>`;
+  const recorded = `<h2 style="margin:22px 0 8px">Recorded work</h2>` + kpis + form +
+    `<div class="card tablewrap" style="margin-bottom:12px"><h2>Funds (Tabs 1 and 4)</h2>${fwTable(["Fund", "Pipeline", "Priority", "India exposure", "Verification", "RM owner"], fundRows, "No funds recorded yet.")}</div>
+    <div class="card tablewrap" style="margin-bottom:12px"><h2>Senior movements (Tab 5)</h2>${fwTable(["Executive", "Movement", "Designation", "Date", "RM owner"], execRows, "No movement alerts recorded yet.")}</div>
+    <div class="card tablewrap" style="margin-bottom:12px"><h2>Bulk and block deal signals (Tab 6)</h2>${fwTable(["Security", "Buyer / seller", "Date", "RM owner", "Source"], dealRows, "No deal signals recorded yet.")}</div>
+    <div class="card tablewrap" style="margin-bottom:12px"><h2>Emerging India funds (Tab 3)</h2>${fwTable(["Fund", "Status", "Jurisdiction", "RM owner"], emergRows, "No emerging funds recorded yet.")}</div>
+    <div class="card tablewrap"><h2>Approvals recorded</h2>${approvals}</div>`;
+  return head("AIGTM dashboard", flow.subtitle, "") + summary + tabs + recorded;
+};
+AFTER.framework = () => {
+  const b = document.getElementById("fw_add");
+  if (!b) return;
+  b.onclick = () => guard(async () => {
+    const evidence = document.getElementById("fw_ev").value.trim();
+    if (!evidence) throw new Error("Enter the written approval reference");
+    await post("/api/framework/approvals", { gate: document.getElementById("fw_gate").value, evidence,
+      note: document.getElementById("fw_note").value.trim() });
+    toast("Approval recorded");
+    render();
+  });
 };
 
 // ---------- Module 12: governance
